@@ -317,4 +317,274 @@ const CHECKS = [
     run: async () => {
       if (!KEYS.fred) return [fredNoKey('WALCL')];
       const parts = await fredMany(['WALCL', 'WDTGAL', 'RRPONTSYD', 'DGS3MO', 'DGS2', 'DGS5', 'DGS10', 'DGS30', 'DFII10', 'DTWEXBGS', 'BAMLH0A0HYM2', 'BAMLC0A0CM', 'EFFR']);
-      for (const id of ['WALCL', 'WDTGAL', 'RRPONTSYD', 'DTWEXBGS']) { const p = await fredMeta(id); p.label = `${id} units`; part
+      for (const id of ['WALCL', 'WDTGAL', 'RRPONTSYD', 'DTWEXBGS']) { const p = await fredMeta(id); p.label = `${id} units`; parts.push(p); }
+      return parts;
+    } },
+  { id: 2, name: 'FRED history start dates and caps', source: 'FRED', human_url: 'https://fred.stlouisfed.org/series/BAMLH0A0HYM2 ; https://fred.stlouisfed.org/series/SP500', post: ALL,
+    run: async () => {
+      if (!KEYS.fred) return [fredNoKey('WALCL')];
+      const parts = [];
+      for (const id of ['WALCL', 'WDTGAL', 'RRPONTSYD', 'DGS2', 'DFII10', 'DTWEXBGS', 'BAMLH0A0HYM2', 'BAMLC0A0CM', 'EFFR', 'SP500', 'NASDAQCOM']) parts.push(await fredMeta(id));
+      return parts;
+    } },
+  { id: 3, name: 'Coin Metrics catalog and latest values', source: 'Coin Metrics Community', human_url: 'https://charts.coinmetrics.io/crypto-data/', post: ALL,
+    run: async () => {
+      const want = ['PriceUSD', 'CapMVRVCur', 'IssTotUSD', 'HashRate', 'FeeTotUSD'];
+      const catalog = await P('catalog', cmReq('catalog/asset-metrics?assets=btc'), r => {
+        const ms = (J(r).data || [])[0]?.metrics || [];
+        const info = want.map(m => { const e = ms.find(x => (x.metric || x) === m); const f = e?.frequencies?.find(q => q.frequency === '1d'); return { m, found: !!e, min: f?.min_time?.slice(0, 10), max: f?.max_time?.slice(0, 10) }; });
+        const missing = info.filter(i => !i.found).map(i => i.m);
+        return { pass: missing.length === 0, sample: info.map(i => `${i.m}:${i.found ? `from ${i.min || '?'}` : 'MISSING'}`).join(' '), as_of: info[0].max || null, note: missing.length ? `missing: ${missing.join(',')}` : undefined };
+      });
+      const ts = (label, metrics) => P(label, cmReq(`timeseries/asset-metrics?assets=btc&metrics=${metrics}&frequency=1d&page_size=3&paging_from=end`), r => {
+        const rows = J(r).data || []; if (!rows.length) throw new Error('no rows');
+        const row = rows.reduce((a, b) => (a.time > b.time ? a : b));
+        return { sample: metrics.split(',').map(m => `${m}=${row[m]}`).join(' '), as_of: row.time.slice(0, 10) };
+      });
+      return [catalog, await ts('core metrics', 'PriceUSD,CapMVRVCur,IssTotUSD,HashRate'), await ts('fees USD', 'FeeTotUSD')];
+    } },
+  { id: 4, name: 'Binance mirror candles and WebSocket', source: 'Binance market-data mirror', human_url: 'https://www.binance.com/en/trade/BTC_USDT',
+    run: async () => {
+      const k = await P('klines', { url: 'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1d&limit=3' }, r => {
+        const a = J(r); const x = a[a.length - 2];
+        return { sample: `last closed close=${x[4]}`, as_of: day(x[0]), note: 'last row is the running candle' };
+      });
+      const w = await wsProbe('wss://data-stream.binance.vision/ws/btcusdt@trade');
+      w.notes.push('spec names the data-api host for the socket; Binance docs put the market-data-only socket on data-stream; test from the owner phone is manual');
+      return [k, w];
+    } },
+  { id: 5, name: 'OKX funding and open interest', source: 'OKX', human_url: 'https://www.okx.com/trade-market/funding/swap',
+    run: async () => [await okxFunding(), await okxOi()] },
+  { id: 6, name: 'Coinalyze market list and six endpoints', source: 'Coinalyze', human_url: 'https://coinalyze.net/bitcoin/funding-rate/', post: ALL,
+    run: async () => {
+      if (!KEYS.coinalyze) return [miss('COINALYZE_API_KEY', `${CA}/future-markets`)];
+      const { part, sym } = await caMarkets();
+      const parts = [part];
+      if (!sym) return parts;
+      for (const [l, h] of [['funding-rate', 0], ['predicted-funding-rate', 0], ['open-interest', 0], ['open-interest-history', 1], ['liquidation-history', 1], ['long-short-ratio-history', 1]]) parts.push(await caPart(l, l, sym, h));
+      parts[0].notes.push('one symbol only; the 37-call budget is not exercised');
+      return parts;
+    } },
+  { id: 7, name: 'Coinalyze units and 429', source: 'Coinalyze', human_url: 'https://coinalyze.net/bitcoin/open-interest/',
+    run: async () => {
+      if (!KEYS.coinalyze) return [miss('COINALYZE_API_KEY', `${CA}/open-interest`)];
+      const { sym } = await caMarkets();
+      if (!sym) return [S('symbol', false, 'n/a', 'no BTC perpetual symbol found (see check 6)')];
+      let raw = NaN, usd = NaN;
+      const oi = (label, extra, set) => P(label, caReq(`open-interest?symbols=${encodeURIComponent(sym)}${extra}`), r => {
+        const e = J(r)[0]; const v = num(e?.value); if (!Number.isFinite(v)) throw new Error('no numeric value');
+        set(v); return { sample: `${label}=${v}`, as_of: iso(Number(e.update)) };
+      });
+      const parts = [await oi('OI raw', '', v => { raw = v; }), await oi('OI convert_to_usd', '&convert_to_usd=true', v => { usd = v; }), await caPart('funding raw', 'funding-rate', sym, 0)];
+      if (Number.isFinite(raw) && Number.isFinite(usd) && raw !== 0) {
+        const ratio = usd / raw;
+        parts.push(S('unit inference', true, `usd/raw=${ratio.toFixed(2)}`, ratio > 1000 ? 'raw OI is in BTC (ratio looks like a BTC price)' : Math.abs(ratio - 1) < 0.01 ? 'raw OI is already USD' : 'unit unclear, check by hand'));
+      }
+      parts.push(S('manual and 429', true, 'n/a', 'funding unit and venue values still need a by-hand comparison with the exchange; 429 and Retry-After not provoked (would break pacing), the script honours Retry-After if one occurs'));
+      return parts;
+    } },
+  { id: 8, name: 'CoinGecko markets and global', source: 'CoinGecko Demo', human_url: 'https://www.coingecko.com/',
+    run: async () => {
+      if (!KEYS.gecko) return [miss('COINGECKO_API_KEY', `${CG}/coins/markets`)];
+      return [
+        await P('coins/markets', cgReq('coins/markets?vs_currency=usd&order=market_cap_desc&per_page=10&page=1&price_change_percentage=24h,7d'), r => {
+          const a = J(r); if (!Array.isArray(a) || !a.length) throw new Error('empty list');
+          return { sample: `${a.length} coins; ${a[0].id} price=${a[0].current_price} mcap=${a[0].market_cap}`, as_of: a[0].last_updated };
+        }),
+        await P('global', cgReq('global'), r => {
+          const d = J(r).data;
+          return { sample: `total_mcap_usd=${d.total_market_cap.usd} btc_dominance=${d.market_cap_percentage.btc}%`, as_of: iso(d.updated_at * 1000) };
+        }),
+      ];
+    } },
+   { id: 9, name: 'alternative.me Fear and Greed history', source: 'alternative.me', human_url: 'https://alternative.me/crypto/fear-and-greed-index/',
+    run: async () => [await P('fng', { url: 'https://api.alternative.me/fng/?limit=0&format=json' }, r => {
+      const a = J(r).data || []; if (!a.length) throw new Error('no data');
+      return { sample: `value=${a[0].value} (${a[0].value_classification}); ${a.length} rows, earliest ${dayS(a[a.length - 1].timestamp)}`, as_of: dayS(a[0].timestamp) };
+    })] },
+  { id: 10, name: 'DefiLlama stablecoin history', source: 'DefiLlama', human_url: 'https://defillama.com/stablecoins',
+    run: async () => [await P('stablecoincharts', { url: 'https://stablecoins.llama.fi/stablecoincharts/all' }, r => {
+      const a = J(r); const x = a[a.length - 1];
+      return { sample: `totalCirculatingUSD.peggedUSD=${x.totalCirculatingUSD?.peggedUSD} (USD); ${a.length} rows from ${dayS(a[0].date)}`, as_of: dayS(x.date) };
+    })] },
+  { id: 11, name: 'Deribit futures, index, DVOL, options', source: 'Deribit', human_url: 'https://www.deribit.com/statistics/BTC/volatility-index ; https://www.deribit.com/futures/BTC',
+    run: async () => {
+      const D = 'https://www.deribit.com/api/v2/public'; const t = Date.now();
+      return [
+        await P('index', { url: `${D}/get_index_price?index_name=btc_usd` }, r => { const j = J(r); return { sample: `btc_usd index=${j.result.index_price}`, as_of: iso(j.usOut / 1000) }; }),
+        await P('futures', { url: `${D}/get_book_summary_by_currency?currency=BTC&kind=future` }, r => {
+          const a = J(r).result || []; if (!a.length) throw new Error('no futures');
+          const q = a.filter(x => /^BTC-\d{1,2}[A-Z]{3}\d{2}$/.test(x.instrument_name));
+          return { sample: `${a.length} futures; dated: ${q.map(x => x.instrument_name).join(',')}`, as_of: iso(a[0].creation_timestamp) };
+        }),
+        await P('DVOL', { url: `${D}/get_volatility_index_data?currency=BTC&start_timestamp=${t - 864e5}&end_timestamp=${t}&resolution=3600` }, r => {
+          const d = J(r).result?.data || []; const x = d[d.length - 1]; if (!x) throw new Error('no DVOL rows');
+          return { sample: `DVOL close=${x[4]}`, as_of: iso(x[0]) };
+        }),
+        await P('options', { url: `${D}/get_book_summary_by_currency?currency=BTC&kind=option` }, r => {
+          const a = J(r).result || []; if (!a.length) throw new Error('no options');
+          return { sample: `${a.length} option instruments; ${a[0].instrument_name} mark_iv=${a[0].mark_iv}`, as_of: iso(a[0].creation_timestamp) };
+        }),
+      ];
+    } },
+  { id: 12, name: 'Yahoo every symbol', source: 'Yahoo Finance (unofficial)', human_url: 'https://finance.yahoo.com/quote/%5EVIX/ ; pattern https://finance.yahoo.com/quote/<symbol>/', post: ALL,
+    run: async () => {
+      const parts = [];
+      for (const s of ['DX-Y.NYB', '^VIX', '^VIX3M', '^GSPC', '^IXIC', '^NDX', 'EURUSD=X', 'USDJPY=X', 'GBPUSD=X', '^MOVE']) parts.push(await yahoo(s));
+      return parts;
+    } },
+  { id: 13, name: 'Coinbase and Kraken candles and tickers', source: 'Coinbase Exchange; Kraken', human_url: 'https://www.coinbase.com/price/bitcoin ; https://www.kraken.com/prices/bitcoin', post: ALL,
+    run: async () => [
+      await cbCandles(),
+      await P('Coinbase ticker', { url: 'https://api.exchange.coinbase.com/products/BTC-USD/ticker' }, r => { const j = J(r); return { sample: `Coinbase price=${j.price}`, as_of: j.time }; }),
+      await P('Kraken OHLC', { url: 'https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1440' }, r => {
+        const j = J(r); if (j.error?.length) throw new Error(j.error.join());
+        const k = Object.keys(j.result).find(x => x !== 'last'); const rows = j.result[k].filter(x => x[0] < todayS()); const x = rows[rows.length - 1];
+        return { sample: `Kraken close=${x[4]} (${rows.length} closed candles)`, as_of: dayS(x[0]) };
+      }),
+      await P('Kraken ticker', { url: 'https://api.kraken.com/0/public/Ticker?pair=XBTUSD' }, r => {
+        const j = J(r); if (j.error?.length) throw new Error(j.error.join());
+        const t = Object.values(j.result)[0]; return { sample: `Kraken last=${t.c[0]} (ticker also to be tested from the owner phone)` };
+      }),
+    ] },
+  { id: 14, name: 'Frankfurter FX rates', source: 'Frankfurter', human_url: 'https://frankfurter.dev/',
+    run: async () => [await frank()] },
+  { id: 15, name: 'Cboe VIX/VIX3M CSV and FRED VXVCLS, NASDAQ100', source: 'Cboe; FRED', human_url: 'https://www.cboe.com/tradable_products/vix/vix_historical_data/ ; https://fred.stlouisfed.org/series/VXVCLS', post: ALL,
+    run: async () => [await cboe('VIX', 'VIX_History.csv'), await cboe('VIX3M', 'VIX3M_History.csv'), ...(await fredMany(['VXVCLS', 'NASDAQ100']))] },
+  { id: 16, name: '15-minute schedule over 24h and Pages deploy (partial)', source: 'GitHub',
+    human_url: ENV.GITHUB_REPOSITORY ? `https://github.com/${ENV.GITHUB_REPOSITORY}/actions` : 'https://github.com/',
+    run: async () => {
+      const repo = ENV.GITHUB_REPOSITORY;
+      if (!repo) return [S('github', false, 'n/a', 'GITHUB_REPOSITORY not set (not running in Actions); needs a 24h run of the 15-minute schedule, verify by hand')];
+      const [owner, name] = repo.split('/');
+      const since = `${iso(Date.now() - 864e5).slice(0, 19)}Z`;
+      return [
+        await P('Pages site', { url: `https://${owner.toLowerCase()}.github.io/${name}/` }, r => ({ sample: `Pages reachable (${r.text.length} bytes)` })),
+        await P('scheduled runs 24h', { url: `https://api.github.com/repos/${repo}/actions/runs?event=schedule&per_page=1&created=${encodeURIComponent(`>=${since}`)}`, headers: { accept: 'application/vnd.github+json' } }, r => {
+          const n = J(r).total_count;
+          return { pass: n > 0, sample: `${n} scheduled runs in last 24h (96 expected at 15 min)`, note: 'PARTIAL: the full 15-minute over 24h judgement is by hand in the Actions tab' };
+        }),
+      ];
+    } },
+  { id: 17, name: 'GitHub free-use and scheduled-workflow rules', source: 'GitHub Docs', human_url: 'https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows ; https://docs.github.com/en/billing/concepts/product-billing/github-actions',
+    run: async () => {
+      const doc = (label, url, re) => P(label, { url }, r => {
+        const t = strip(r.text); const m = re.exec(t);
+        return { sample: `${label} reachable`, note: m ? `"...${t.slice(Math.max(0, m.index - 100), m.index + 140)}..."` : `no match for ${re} (read page by hand)` };
+      });
+      return [
+        await doc('schedule rules', 'https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows', /60 days/),
+        await doc('Actions billing', 'https://docs.github.com/en/billing/concepts/product-billing/github-actions', /public repositor/i),
+        await doc('Pages limits', 'https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits', /bandwidth/i),
+      ];
+    } },
+  { id: 18, name: 'Provider terms and free-tier pages', source: 'all providers in section 3.3', human_url: 'https://www.coingecko.com/en/api/pricing ; https://fred.stlouisfed.org/docs/api/terms_of_use.html ; https://api.coinalyze.net/v1/doc/',
+    run: async () => {
+      const T = [['CoinGecko', 'https://www.coingecko.com/en/api/pricing'], ['Coinalyze', 'https://api.coinalyze.net/v1/doc/'], ['Coin Metrics', 'https://docs.coinmetrics.io/'],
+        ['FRED', 'https://fred.stlouisfed.org/docs/api/terms_of_use.html'], ['Yahoo', 'https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html'], ['CoinPaprika', 'https://api.coinpaprika.com/'],
+        ['BGeometrics', 'https://bitcoin-data.com/'], ['Kraken', 'https://docs.kraken.com/api/'], ['Coinbase', 'https://docs.cdp.coinbase.com/'], ['mempool.space', 'https://mempool.space/docs/api/rest'],
+        ['Blockchain.com', 'https://www.blockchain.com/explorer/api'], ['Hyperliquid', 'https://hyperliquid.gitbook.io/hyperliquid-docs'], ['Cboe', 'https://www.cboe.com/tradable_products/vix/vix_historical_data/'],
+        ['NY Fed', 'https://markets.newyorkfed.org/static/docs/markets-api.html'], ['FiscalData', 'https://fiscaldata.treasury.gov/api-documentation/'],
+        ['US Treasury', 'https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics'], ['Deribit', 'https://docs.deribit.com/'], ['OKX', 'https://www.okx.com/docs-v5/en/'],
+        ['DefiLlama', 'https://defillama.com/docs/api'], ['alternative.me', 'https://alternative.me/crypto/api/'], ['Binance mirror', 'https://github.com/binance/binance-public-data'], ['Frankfurter', 'https://frankfurter.dev/']];
+      const parts = [];
+      for (const [n, u] of T) parts.push(await P(n, { url: u }, r => { const t = r.text.toLowerCase(); return { sample: `${n}: ${/non-?commercial/.test(t) ? 'nc' : '-'}/${/\bfree\b/.test(t) ? 'free' : '-'}` }; }));
+      return parts;
+    },
+    post: (ps, a) => ({ sample_value: `${ps.filter(p => p.pass).length}/${ps.length} pages reachable; ${ps.map(p => p.sample).join(', ')}`, notes: `${a.notes}; keyword hits only (nc = "non-commercial" text found, free = word "free" found); read each provider's terms by hand` }) },
+  { id: 19, name: 'Kraken Futures and Hyperliquid funding and open interest', source: 'Kraken Futures; Hyperliquid', human_url: 'https://futures.kraken.com/ ; https://app.hyperliquid.xyz/trade/BTC', post: ALL,
+    run: async () => {
+      const KF = 'https://futures.kraken.com/derivatives/api/v3';
+      const hl = (label, body, parse) => P(label, { url: 'https://api.hyperliquid.xyz/info', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, parse);
+      return [
+        await P('Kraken Futures funding history', { url: `${KF}/historical-funding-rates?symbol=PF_XBTUSD` }, r => {
+          const a = J(r).rates || []; const x = a[a.length - 1]; if (!x) throw new Error('no rates');
+          return { sample: `KF relativeFundingRate=${x.relativeFundingRate} (absolute fundingRate=${x.fundingRate} not used)`, as_of: x.timestamp };
+        }),
+        await P('Kraken Futures tickers', { url: `${KF}/tickers` }, r => {
+          const t = (J(r).tickers || []).find(x => x.symbol === 'PF_XBTUSD'); if (!t) throw new Error('PF_XBTUSD not found');
+          return { sample: `KF openInterest=${t.openInterest} markPrice=${t.markPrice} fundingRatePrediction=${t.fundingRatePrediction}`, as_of: t.lastTime };
+        }),
+        await hl('Hyperliquid metaAndAssetCtxs', { type: 'metaAndAssetCtxs' }, r => {
+          const j = J(r); const i = j[0].universe.findIndex(u => u.name === 'BTC'); if (i < 0) throw new Error('BTC not in universe');
+          const c = j[1][i]; return { sample: `HL BTC funding=${c.funding} openInterest=${c.openInterest} BTC markPx=${c.markPx}` };
+        }),
+        await hl('Hyperliquid fundingHistory', { type: 'fundingHistory', coin: 'BTC', startTime: Date.now() - 2 * 864e5 }, r => {
+          const a = J(r); const x = a[a.length - 1]; if (!x) throw new Error('no history');
+          return { sample: `HL fundingRate=${x.fundingRate} (hourly)`, as_of: iso(x.time) };
+        }),
+      ];
+    } },
+  { id: 20, name: 'CoinPaprika, mempool.space, Blockchain.com', source: 'CoinPaprika; mempool.space; Blockchain.com', human_url: 'https://coinpaprika.com/coin/btc-bitcoin/ ; https://mempool.space/graphs/mining/hashrate-difficulty ; https://www.blockchain.com/explorer/charts/hash-rate', post: ALL,
+    run: async () => [await paprikaGlobal(), await paprikaBtc(), await mempool(), await bchain('hash-rate'), await bchain('miners-revenue')] },
+  { id: 21, name: 'US Treasury XML, NY Fed, FiscalData vs FRED', source: 'US Treasury; New York Fed; FiscalData; FRED',
+    human_url: `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=${yr} ; https://www.newyorkfed.org/markets/reference-rates/effr ; https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/operating-cash-balance`, post: ALL,
+    run: async () => {
+      const parts = []; const t = {}, tr = {}, fc = {}, ef = {}, rr = {}; const W = lastWed();
+      parts.push(await tsyNom(t), await tsyReal(tr), await fiscalTga(W, fc), await nyEffr(ef), await nyRrp(rr));
+      if (!KEYS.fred) { parts.push(miss('FRED_API_KEY', `${FREDB}/series/observations (comparisons skipped)`)); return parts; }
+      let f;
+      if (t.date) { f = undefined; parts.push(await fredAt('DGS2', t.date, v => { f = v; })); if (f !== undefined) parts.push(S('Treasury vs FRED DGS2', same(t.vals['2Y'], f, 0.011), `${t.vals['2Y']} vs ${f}`, 'one date compared', t.date)); }
+      if (tr.date) { f = undefined; parts.push(await fredAt('DFII10', tr.date, v => { f = v; })); if (f !== undefined) parts.push(S('Treasury vs FRED DFII10', same(tr.vals['10Y real'], f, 0.011), `${tr.vals['10Y real']} vs ${f}`, 'one date compared', tr.date)); }
+      if (fc.v !== undefined) { f = undefined; parts.push(await fredAt('WDTGAL', W, v => { f = v; })); if (f !== undefined) { const ok = same(fc.v, f, 0, 0.01); parts.push(S('FiscalData vs FRED WDTGAL', ok, `${fc.v} vs ${f} (millions)`, ok ? 'match within 1%' : 'mismatch over 1%: open_today_bal and the Wednesday level may be defined differently', W)); } }
+      if (ef.d) { f = undefined; parts.push(await fredAt('EFFR', ef.d, v => { f = v; })); if (f !== undefined) parts.push(S('NY Fed vs FRED EFFR', same(ef.v, f, 0.011), `${ef.v} vs ${f}`, 'one date compared', ef.d)); }
+      if (rr.d) {
+        f = undefined; parts.push(await fredAt('RRPONTSYD', rr.d, v => { f = v; }));
+        if (f !== undefined) {
+          const unit = same(rr.v / 1e9, f, 0, 0.01) ? 'raw is USD; divide by 1e9 for billions' : same(rr.v, f, 0, 0.01) ? 'raw already in billions' : same(rr.v / 1e6, f, 0, 0.01) ? 'raw is in millions' : 'unit unclear';
+          parts.push(S('NY Fed vs FRED RRPONTSYD', unit !== 'unit unclear', `${rr.v} vs ${f} (billions)`, `unit finding: ${unit}`, rr.d));
+        }
+      }
+      return parts;
+    } },
+];
+
+// ---------- second pass: first named fallback per variable (section 3.2) ----------
+const FALLBACKS = [
+  { primary: 3, variable: 'Daily BTC close', source: 'Coinbase Exchange', human: 'https://www.coinbase.com/price/bitcoin', note: 'primary: Coin Metrics PriceUSD', run: async () => [await cbCandles()] },
+  { primary: 4, variable: 'Price tick', source: 'Binance polling (data-api.binance.vision)', human: 'https://www.binance.com/en/trade/BTC_USDT', note: 'primary: Binance mirror WebSocket',
+    run: async () => [await P('ticker price', { url: 'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT' }, r => ({ sample: `BTCUSDT=${J(r).price}` }))] },
+  { primary: 3, variable: 'Hash rate', source: 'mempool.space', human: 'https://mempool.space/graphs/mining/hashrate-difficulty', note: 'primary: Coin Metrics HashRate', run: async () => [await mempool()] },
+  { primary: 3, variable: 'Issuance plus fees (Puell)', source: 'Blockchain.com', human: 'https://www.blockchain.com/explorer/charts/miners-revenue', note: 'primary: Coin Metrics IssTotUSD plus fees', run: async () => [await bchain('miners-revenue')] },
+  { primary: 8, variable: 'Market cap, volume, dominance', source: 'CoinPaprika', human: 'https://coinpaprika.com/coin/btc-bitcoin/', note: 'primary: CoinGecko Demo', post: ALL, run: async () => [await paprikaGlobal(), await paprikaBtc()] },
+  { primary: 6, variable: 'Funding, open interest', source: 'OKX', human: 'https://www.okx.com/trade-market/funding/swap', note: 'primary: Coinalyze', post: ALL, run: async () => [await okxFunding(), await okxOi()] },
+  { primary: 1, variable: 'Curve spreads and breakeven (T10Y2Y, T10Y3M, T10YIE)', source: 'US Treasury rates XML', human: `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=${yr}`, note: 'primary: FRED', post: ALL, run: async () => [await tsyNom(), await tsyReal()] },
+  { primary: 1, variable: 'WDTGAL', source: 'FiscalData Daily Treasury Statement', human: 'https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/operating-cash-balance', note: 'primary: FRED (Wednesday value, millions)', run: async () => [await fiscalTga(lastWed())] },
+  { primary: 1, variable: 'RRPONTSYD, EFFR', source: 'New York Fed Markets API', human: 'https://www.newyorkfed.org/markets/reference-rates/effr ; https://www.newyorkfed.org/markets/desk-operations/reverse-repo', note: 'primary: FRED', post: ALL, run: async () => [await nyEffr(), await nyRrp()] },
+  { primary: 1, variable: 'Treasury yields, DFII10', source: 'US Treasury XML feed', human: `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve&field_tdr_date_value=${yr}`, note: 'primary: FRED', post: ALL, run: async () => [await tsyNom(), await tsyReal()] },
+  { primary: 12, variable: 'VIX', source: 'FRED VIXCLS', human: 'https://fred.stlouisfed.org/series/VIXCLS', note: 'primary: Yahoo ^VIX', run: async () => fredMany(['VIXCLS']) },
+  { primary: 12, variable: 'VIX3M', source: 'Cboe CSV', human: 'https://www.cboe.com/tradable_products/vix/vix_historical_data/', note: 'primary: Yahoo ^VIX3M', run: async () => [await cboe('VIX3M', 'VIX3M_History.csv')] },
+  { primary: 12, variable: 'S&P 500, Nasdaq Composite', source: 'FRED SP500, NASDAQCOM', human: 'https://fred.stlouisfed.org/series/SP500 ; https://fred.stlouisfed.org/series/NASDAQCOM', note: 'primary: Yahoo', post: ALL, run: async () => fredMany(['SP500', 'NASDAQCOM']) },
+  { primary: 12, variable: 'Nasdaq-100', source: 'FRED NASDAQ100', human: 'https://fred.stlouisfed.org/series/NASDAQ100', note: 'primary: Yahoo ^NDX', run: async () => fredMany(['NASDAQ100']) },
+  { primary: 12, variable: 'EURUSD, USDJPY, GBPUSD', source: 'Frankfurter', human: 'https://frankfurter.dev/', note: 'primary: Yahoo', run: async () => [await frank()] },
+];
+
+// ---------- reports ----------
+function writeReports() {
+  try {
+    const head = ['id', 'name', 'source', 'pass', 'http_status', 'sample_value', 'as_of', 'human_url', 'notes'];
+    const c = (v, n) => { let s = v === null || v === undefined ? '' : String(v); s = s.replace(/\s+/g, ' ').replace(/\|/g, '\\|'); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+    const md = [
+      '# Source check report', '',
+      `Run at ${nowIso()}: ${results.filter(r => r.pass).length}/${results.length} passed.`, '',
+      `| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`,
+      ...results.map(r => `| ${head.map(k => c(r[k], k === 'human_url' ? 400 : 240)).join(' | ')} |`),
+    ].join('\n') + '\n';
+    writeFileSync('check-report.md', md);
+    writeFileSync('check-report.json', `${JSON.stringify(results, null, 2)}\n`);
+    console.log(md);
+  } catch (e) { console.error('report write failed:', scrub(e.message)); }
+}
+
+async function main() {
+  for (const def of CHECKS) results.push(await runCheck(def));
+  const used = new Map();
+  for (const fb of FALLBACKS) {
+    const n = (used.get(fb.primary) ?? 0) + 1; used.set(fb.primary, n);
+    results.push(await runCheck({ id: n === 1 ? `fb-${fb.primary}` : `fb-${fb.primary}.${n}`, name: `${fb.variable} fallback`, source: fb.source, human_url: fb.human, noteHead: fb.note, run: fb.run, post: fb.post }));
+  }
+}
+
+process.on('uncaughtException', e => console.error('uncaught:', scrub(e && e.stack || e)));
+process.on('unhandledRejection', e => console.error('unhandled:', scrub(e && e.stack || e)));
+main().catch(e => console.error('main failed:', scrub(e && e.stack || e))).finally(() => { writeReports(); process.exit(0); }); 
