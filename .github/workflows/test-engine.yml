@@ -1,0 +1,34 @@
+name: test-engine
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Enable ES modules if there is no package.json
+        run: '[ -f package.json ] || echo "{\"type\":\"module\"}" > package.json'
+
+      - name: Run engine tests
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test engine.test.mjs 2>&1 | tee test-report.log
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-test-report
+          path: test-report.log
+          if-no-files-found: warn
