@@ -1,5 +1,4 @@
-// sources.mjs: PART A of 2 (config, transport, adapters). Append PART A2 before running.
-import { CONFIG, validateValue } from './engine.js';
+ import { CONFIG, validateValue } from './engine.js';
 
 const DAY = 864e5, HOUR = 36e5;
 const iso = t => new Date(t).toISOString();
