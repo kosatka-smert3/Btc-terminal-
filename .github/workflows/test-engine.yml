@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          node --test engine.test.mjs 2>&1 | tee test-report.log
+          node --test engine.test.mjs fetcher.test.mjs 2>&1 | tee test-report.log
 
       - name: Upload report
         if: always()
