@@ -52,6 +52,7 @@ jobs:
           mkdir -p _site/data
           if [ -f index.html ]; then
             cp index.html _site/
+          cp engine.js _site/
           else
             echo '<!doctype html><meta charset="utf-8"><title>BTC terminal</title><p>Page not built yet. <a href="data/latest.json">latest.json</a></p>' > _site/index.html
           fi
