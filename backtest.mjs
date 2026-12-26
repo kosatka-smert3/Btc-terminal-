@@ -1,4 +1,4 @@
-// backtest.mjs (Node 20 ESM, zero dependencies). PART A of 2: config, downloads, replay.
+// backtest.mjs (Node 20 ESM, zero dependencies): config, downloads, replay, gates, report.
 // Raw history stays in memory and is never written (3.5). Manual and pasted values are never read.
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -12,12 +12,23 @@ const ymd = t => iso(t).slice(0, 10);
 const num = x => (x === null || x === undefined || x === '' || x === '.') ? NaN : Number(x);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// Committed before the first run (11.1). Any change alters the hash.
+// Any change here alters the config hash. A-18 added the 1, 7 and 14-day gates.
 export const PARAMS = {
-  horizons: [7, 14, 28], resamples: 2000, ci: 0.95, costPerSide: 0.001, randomRuns: 1000, seed: 20261226,
+  horizons: [1, 7, 14, 28], resamples: 2000, ci: 0.95, costPerSide: 0.001, randomRuns: 1000, seed: 20261226,
   executionLagDays: 1, subPeriods: 4, gate: { horizon: 28, minDays: 730, minPositive: 3 },
   badge: { minLog: 90, supportedLog: 180 }, shortBorrowAnnual: 0.10,
 };
+// One place for the horizon names and forward-log columns; fetcher.mjs imports it.
+export const HORIZON_SET = [
+  { h: 1, key: 'daily', title: 'Daily', composite: 'daily_composite', label: 'daily_label',
+    outside: 'daily_outside_count', verdict: 'verdict_daily' },
+  { h: 7, key: 'weekly', title: 'Weekly', composite: 'weekly_composite', label: 'weekly_label',
+    outside: 'weekly_outside_count', verdict: 'verdict_weekly' },
+  { h: 14, key: 'twoweek', title: '14-day', composite: '14d_composite', label: '14d_label',
+    outside: '14d_outside_count', verdict: 'verdict_14d' },
+  { h: 28, key: 'monthly', title: 'Monthly', composite: 'composite', label: 'label',
+    outside: 'outside_count', verdict: 'verdict' },
+];
 export function configHash() {
   const text = JSON.stringify({ CONFIG, PARAMS, VENUES },
     (k, v) => typeof v === 'number' && !Number.isFinite(v) ? String(v) : v);
@@ -51,7 +62,7 @@ const tidy = rows => [...new Map(rows.filter(r => Number.isFinite(r.v) && Number
 const floor = t => Math.floor(t / DAY) * DAY;
 
 // ---------- loaders (3.2 order, one whole source per series, R-05) ----------
-function loaders(env, now, notes) {
+function loaders(env, now) {
   const memo = new Map();
   const once = (k, f) => memo.get(k) ?? memo.set(k, f()).get(k);
 
@@ -193,7 +204,7 @@ function loaders(env, now, notes) {
 
 export async function loadData(env, now) {
   const notes = [], series = {}, sources = {};
-  for (const [id, min, chain] of loaders(env, now, notes)) {
+  for (const [id, min, chain] of loaders(env, now)) {
     for (const [name, load] of chain) {
       try {
         const rows = (await load()).filter(r => r.t <= now);
@@ -288,8 +299,7 @@ export function replay({ series }) {
   const oiUnread = days.filter(x => x.scores.oi_price.status !== 'ok').map(x => x.d);
   return { days, priceOn, oiUnread };
 }
-// ---------- PART A2: append below Part A ----------
-// validation.json has no effect on the live verdict until fetcher.mjs and index.html apply it (R-12).
+// ---------- PART 2: append below Part 1, replacing "// PART 2 NEXT" ----------
 function rng(seed) { // mulberry32: same data gives the same report
   return () => {
     let t = seed += 0x6D2B79F5;
@@ -347,22 +357,24 @@ function bootstrap(cols, block, stat) {
   const m = avg(out);
   return { lo: q((1 - PARAMS.ci) / 2), hi: q(1 - (1 - PARAMS.ci) / 2), variance: avg(out.map(v => (v - m) ** 2)) };
 }
+// Block is at least the horizon (A-18).
+const blockFor = (h, n) => Math.max(h, Math.ceil(Math.cbrt(n)));
 
 // obs: [{d, s}] = date and score. Return: trade at close D+1, exit h days later.
-function evaluate(obs, priceOn, h) {
+function evaluate(obsList, priceOn, h) {
   const rows = [];
-  for (const { d, s } of obs) {
+  for (const { d, s } of obsList) {
     const entry = priceOn.get(addDays(d, PARAMS.executionLagDays));
     const exit = priceOn.get(addDays(d, PARAMS.executionLagDays + h));
     if (Number.isFinite(s) && entry > 0 && exit > 0) rows.push({ d, s, r: Math.log(exit / entry) });
   }
-  const n = rows.length, block = Math.max(h, Math.ceil(Math.cbrt(n)));
+  const n = rows.length, block = blockFor(h, n);
   const x = rows.map(v => v.s), y = rows.map(v => v.r);
   const ic = spearman(x, y);
   const boot = Number.isFinite(ic) ? bootstrap(icCols(x, y), block, corr) : null;
   const dir = rows.filter(v => v.s !== 0);
   const hits = dir.map(v => Number(Math.sign(v.r) === Math.sign(v.s)));
-  const signed = dir.map(v => Math.sign(v.s) * v.r);
+  const signedReturns = dir.map(v => Math.sign(v.s) * v.r);
   const up = avg(rows.map(v => Number(v.r > 0))), long = avg(dir.map(v => Number(v.s > 0)));
   const mean = ([a], k) => a / k, range = b => b && [round(b.lo), round(b.hi)];
   const sub = [];
@@ -378,7 +390,7 @@ function evaluate(obs, priceOn, h) {
     ic: round(ic), ci: range(boot), subPeriods: sub,
     hitRate: round(avg(hits)), hitCi: range(bootstrap([hits], block, mean)),
     baseRate: dir.length ? round(up * long + (1 - up) * (1 - long)) : null,
-    signedReturn: round(avg(signed)), returnCi: range(bootstrap([signed], block, mean)),
+    signedReturn: round(avg(signedReturns)), returnCi: range(bootstrap([signedReturns], block, mean)),
   };
 }
 
@@ -390,7 +402,11 @@ export function evaluateGate(result) {
   if (!(result?.ci?.[0] > 0)) reasons.push('95% interval not entirely above 0');
   return { votes: !reasons.length, reason: reasons.join('; ') || 'passes' };
 }
-const horizons = (obs, priceOn) => Object.fromEntries(PARAMS.horizons.map(h => [h, evaluate(obs, priceOn, h)]));
+const gateEntry = r => ({
+  ...evaluateGate(r), ic: r.ic, ciLow: r.ci?.[0] ?? null, ciHigh: r.ci?.[1] ?? null,
+  subperiods: r.subPeriods, effN: r.nEffective, historyDays: r.n,
+});
+const horizons = (list, priceOn) => Object.fromEntries(PARAMS.horizons.map(h => [h, evaluate(list, priceOn, h)]));
 
 // Verdict path through engine.js, with its hysteresis. `allowed` = signals that may vote.
 function verdicts(days, allowed) {
@@ -403,6 +419,7 @@ function verdicts(days, allowed) {
     return { d, label: v.label, composite: v.composite, layers: v.layers };
   });
 }
+const active = path => path.slice(Math.max(0, path.findIndex(x => x.label !== 'No read')));
 
 // ---------- strategies ----------
 function simulate(dates, pos, priceOn, cost) {
@@ -421,7 +438,7 @@ function simulate(dates, pos, priceOn, cost) {
   const n = daily.length, m = avg(daily) ?? 0;
   const sd = Math.sqrt(avg(daily.map(v => (v - m) ** 2)) ?? 0);
   const annual = x => Math.exp(x * 365) - 1;
-  const boot = bootstrap([daily], PARAMS.horizons.at(-1), ([s], k) => s / k);
+  const boot = bootstrap([daily], PARAMS.gate.horizon, ([s], k) => s / k);
   return {
     days: n, logReturn: round(equity), annual: round(annual(m)),
     annualCi: boot && [round(annual(boot.lo)), round(annual(boot.hi))],
@@ -469,18 +486,21 @@ function strategies(path, priceOn) {
 }
 
 // ---------- forward log and badge ----------
-async function forwardLog(dir) {
+export async function readLog(dir) {
   let lines = [];
   try { lines = (await readFile(`${dir}/forward_log.csv`, 'utf8')).split(/\r?\n/).filter(Boolean); }
   catch (e) { if (e.code !== 'ENOENT') throw e; }
   const head = lines.shift()?.split(',') ?? [];
-  const rows = lines.map(l => { const c = l.split(','); return Object.fromEntries(head.map((h, i) => [h, c[i]])); });
-  const done = rows.filter(r => r.composite && r.ret_28d);
-  const x = done.map(r => Number(r.composite)), y = done.map(r => Number(r.ret_28d));
-  const show = rows.length >= PARAMS.badge.minLog;
-  const ic = show ? spearman(x, y) : NaN;
-  const boot = Number.isFinite(ic) ? bootstrap(icCols(x, y), PARAMS.gate.horizon, corr) : null;
-  return { days: rows.length, matured28: done.length, ic: round(ic), ci: boot && [round(boot.lo), round(boot.hi)] };
+  return lines.map(l => { const c = l.split(','); return Object.fromEntries(head.map((h, i) => [h, c[i] ?? ''])); });
+}
+// Also used by fetcher.mjs, so live and report share one calculation.
+export function forwardLogStats(rows, hz, extraDays = 0) {
+  const days = rows.filter(r => r[hz.label]).length + extraDays;
+  const done = rows.filter(r => r[hz.composite] && r[`ret_${hz.h}d`]);
+  const x = done.map(r => Number(r[hz.composite])), y = done.map(r => Number(r[`ret_${hz.h}d`]));
+  const ic = days >= PARAMS.badge.minLog ? spearman(x, y) : NaN;
+  const boot = Number.isFinite(ic) ? bootstrap(icCols(x, y), blockFor(hz.h, x.length), corr) : null;
+  return { days, matured: done.length, ic: round(ic), ci: boot && [round(boot.lo), round(boot.hi)] };
 }
 export function evidenceBadge(gate, log) {
   if (!gate.votes || log.days < PARAMS.badge.minLog || log.ci?.[1] < 0) return 'Unvalidated';
@@ -503,7 +523,7 @@ function markdown(r) {
     return [id, h, x.n, x.nEffective, x.ic, span(x.ci), x.subPeriods.map(v => v ?? '–').join(' / '),
       x.hitRate, span(x.hitCi), x.baseRate, x.signedReturn, span(x.returnCi)];
   }));
-  const icHead = ['Name', 'Days', 'n', 'Eff. n', 'IC', 'IC 95%', 'Sub-period IC', 'Hit', 'Hit 95%', 'Base',
+  const icHead = ['Name', 'Days ahead', 'n', 'Eff. n', 'IC', 'IC 95%', 'Sub-period IC', 'Hit', 'Hit 95%', 'Base',
     'Signed return', 'Return 95%'];
   const sim = s => !s ? 'Too few days.' : table(
     ['Run', 'Costs', 'Days', 'Annual', 'Annual 95%', 'Sharpe', 'Max drawdown', 'Exposure', 'Trades'],
@@ -512,27 +532,43 @@ function markdown(r) {
       return [k, c === 'net' ? '10 bp per side' : 'none', m.days, m.annual, span(m.annualCi), m.sharpe,
         m.maxDrawdown, m.exposure, m.trades];
     }))) + `\n\nRandom signals (${s.random.runs}): p-value ${s.random.pValue}.`;
+  const d = r.disclosure;
   return [
     '# BTC terminal backtest', '**About 3 cycles.** This cannot prove an edge.',
-    `Evidence badge: **${r.badge}**. Config hash: \`${r.configHash}\`. Generated ${r.generatedAt}.`,
-    'The gate is chosen and measured on the same history, so the gated composite is in-sample. ' +
+    `Evidence badge (monthly): **${r.badge}**. Config hash: \`${r.configHash}\`. Generated ${r.generatedAt}.`,
+    '## Read this first',
+    'The 1, 7 and 14-day horizons were added after the 28-day gate returned zero passes (amendment A-18). ' +
+    'No thresholds or weights were changed. The config hash is new.',
+    `There are ${d.gates} gates (${d.signals} signals × ${d.horizons} horizons). At 5%, about ${d.at5} would be ` +
+    `expected to pass by chance. The gate needs the whole 95% interval above 0, a one-sided 2.5% test, ` +
+    `so the figure for that test alone is about ${d.at2_5}. These assume no real relationship. The other two ` +
+    'conditions should lower it, and related signals and horizons can pass or fail together. ' +
+    `Gates passed in this run: ${d.passed}.`,
+    'Gates are chosen and measured on the same history, so gated results are in-sample. ' +
     'Only the forward log is out of sample. FRED figures are revised, not as first published.',
     '## Inputs', table(['Series', 'Source', 'First', 'Last', 'Rows'], r.inputs),
-    '## Signals: start, score counts and vote', table(
-      ['Signal', 'First read', '-2', '-1', '0', '+1', '+2', 'Votes', 'Reason'],
+    '## Gates by horizon', table(['Signal', ...HORIZON_SET.map(z => z.title)],
       Object.entries(r.signals).map(([id, s]) =>
-        [id, s.first, ...s.histogram, s.votes ? 'yes' : 'context only', s.reason])),
+        [id, ...HORIZON_SET.map(z => s.gates[z.key].votes ? 'votes' : s.gates[z.key].reason)])),
+    '## Signals: start and score counts', table(
+      ['Signal', 'First read', '-2', '-1', '0', '+1', '+2'],
+      Object.entries(r.signals).map(([id, s]) => [id, s.first, ...s.histogram])),
     'Manual values, pasted ETF flows and netflow: context only, Unvalidated, never used here.',
     '## Signal results', table(icHead, icRows(Object.fromEntries(
       Object.entries(r.signals).map(([id, s]) => [id, s.results])))),
-    '## Layers (all signals, before the gate)', table(icHead, icRows(r.layers)),
-    '## Composite', table(icHead, icRows({ 'all signals': r.composite.all, gated: r.composite.gated })),
-    '## Strategy, gated signals', sim(r.strategies.gated),
+    '## Layers (all signals, before any gate)', table(icHead, icRows(r.layers)),
+    '## Composite (monthly gate for "gated")', table(icHead, icRows({ 'all signals': r.composite.all, gated: r.composite.gated })),
+    ...HORIZON_SET.flatMap(z => {
+      const x = r.byHorizon[z.key];
+      return [`## ${z.title} verdict (${z.h}-day)`,
+        `Voting: ${x.voting.join(', ') || 'none'}. Composite gate: ${x.compositeGate.reason}. Badge: ${x.badge}. ` +
+        `Forward log: ${x.forward.days} days, ${x.forward.matured} matured, IC ${x.forward.ic ?? '–'}, ` +
+        `interval ${span(x.forward.ci) ?? '–'}.`,
+        sim(x.strategies)];
+    }),
     '## Strategy, all signals (reference)', sim(r.strategies.all),
     `## Full-signal period\n\n${r.fullPeriod.days} days, ${r.fullPeriod.first ?? '–'} to ${r.fullPeriod.last ?? '–'}. ` +
     `Never readable and left out: ${r.fullPeriod.neverRead.join(', ') || 'none'}.`, sim(r.fullPeriod.strategies),
-    `## Forward log\n\n${r.forward.days} days, ${r.forward.matured28} matured at 28 days, IC ${r.forward.ic ?? '–'}, ` +
-    `interval ${span(r.forward.ci) ?? '–'}.`,
     `## Open interest unread dates\n\n${ranges(r.oiUnread).join('; ') || 'none'}`,
     '## Notes', r.notes.map(n => `- ${n}`).join('\n'),
   ].join('\n\n') + '\n';
@@ -557,31 +593,51 @@ export async function runBacktest({
   for (const id of VOTING) {
     const ok = days.filter(x => x.scores[id].status === 'ok').map(x => ({ d: x.d, s: x.scores[id].score }));
     const results = horizons(ok, priceOn);
+    const gates = Object.fromEntries(HORIZON_SET.map(z => [z.key, gateEntry(results[z.h])]));
     signals[id] = {
       first: ok[0]?.d ?? null, histogram: [-2, -1, 0, 1, 2].map(k => ok.filter(o => o.s === k).length),
-      results, ...evaluateGate(results[PARAMS.gate.horizon]),
+      results, gates, votes: gates.monthly.votes, reason: gates.monthly.reason,
     };
   }
-  const passed = new Set(VOTING.filter(id => signals[id].votes));
-  const all = verdicts(days, new Set(VOTING)), gated = verdicts(days, passed);
+
+  const log = await readLog(dir);
   const composite = path => horizons(path.map(x => ({ d: x.d, s: x.composite ?? NaN })), priceOn);
+  const all = verdicts(days, new Set(VOTING));
+  const byHorizon = {};
+  let monthlyGated;
+  for (const z of HORIZON_SET) {
+    const voting = VOTING.filter(id => signals[id].gates[z.key].votes);
+    const path = verdicts(days, new Set(voting));
+    const results = composite(path);
+    const compositeGate = gateEntry(results[z.h]);
+    const forward = forwardLogStats(log, z);
+    byHorizon[z.key] = {
+      horizon: z.h, voting, compositeGate, forward,
+      badge: evidenceBadge(compositeGate, forward), strategies: strategies(active(path), priceOn),
+    };
+    if (z.key === 'monthly') monthlyGated = results;
+  }
+  const monthly = byHorizon.monthly;
+
   const layers = Object.fromEntries(Object.keys(CONFIG.layers).map(l =>
     [l, horizons(all.map(x => ({ d: x.d, s: x.layers[l].score ?? NaN })), priceOn)]));
-  const comp = { all: composite(all), gated: composite(gated) };
-  const active = path => path.slice(Math.max(0, path.findIndex(x => x.label !== 'No read')));
   const readable = VOTING.filter(id => signals[id].first);
   const full = new Set(days.filter(x => readable.every(id => x.scores[id].status === 'ok')).map(x => x.d));
   const fullPath = all.filter(x => full.has(x.d));
-  const forward = await forwardLog(dir);
-  const compositeGate = evaluateGate(comp.gated[PARAMS.gate.horizon]);
+  const gateCount = VOTING.length * HORIZON_SET.length;
 
   const report = {
-    generatedAt: iso(now), configHash: configHash(), cycles: 'about 3 cycles',
-    badge: evidenceBadge(compositeGate, forward),
+    generatedAt: iso(now), configHash: configHash(), cycles: 'about 3 cycles', badge: monthly.badge,
+    disclosure: {
+      signals: VOTING.length, horizons: HORIZON_SET.length, gates: gateCount,
+      at5: round(gateCount * 0.05), at2_5: round(gateCount * (1 - PARAMS.ci) / 2),
+      passed: HORIZON_SET.reduce((n, z) => n + byHorizon[z.key].voting.length, 0),
+    },
     inputs: Object.entries(data.series).map(([id, a]) =>
       [id, data.sources[id] ?? 'fixture', a[0]?.d, a.at(-1)?.d, a.length]),
-    signals, layers, composite: comp, compositeGate, forward, oiUnread,
-    strategies: { gated: strategies(active(gated), priceOn), all: strategies(active(all), priceOn) },
+    signals, layers, byHorizon, composite: { all: composite(all), gated: monthlyGated },
+    compositeGate: monthly.compositeGate, forward: monthly.forward, oiUnread,
+    strategies: { gated: monthly.strategies, all: strategies(active(all), priceOn) },
     // Gaps inside this period are skipped, so positions carry across them.
     fullPeriod: { days: fullPath.length, first: fullPath[0]?.d, last: fullPath.at(-1)?.d,
       neverRead: VOTING.filter(id => !signals[id].first), strategies: strategies(fullPath, priceOn) },
@@ -596,10 +652,15 @@ export async function runBacktest({
       throw new Error(`fixture mismatch on ${data.expect.d}`);
   }
 
+  // Top-level signals, composite_gate and badge stay as the monthly (28-day) entry.
+  const block = key => ({
+    horizon: byHorizon[key].horizon, badge: byHorizon[key].badge,
+    signals: Object.fromEntries(VOTING.map(id => [id, signals[id].gates[key]])),
+    composite_gate: byHorizon[key].compositeGate, forward: byHorizon[key].forward,
+  });
   const validation = {
-    generated_at: report.generatedAt, config_hash: report.configHash, badge: report.badge,
-    signals: Object.fromEntries(VOTING.map(id => [id, { votes: signals[id].votes, reason: signals[id].reason }])),
-    composite_gate: compositeGate, forward,
+    generated_at: report.generatedAt, config_hash: report.configHash, ...block('monthly'),
+    ...Object.fromEntries(HORIZON_SET.map(z => [z.key, block(z.key)])),
   };
   if (!dryRun) {
     const out = fixture ? `${dir}/fixture-out` : dir; // a fixture never overwrites real results
@@ -619,8 +680,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       dryRun: args.includes('--dry-run'),
     });
     console.log(JSON.stringify({
-      config_hash: report.configHash, badge: report.badge, cycles: report.cycles,
-      voting: Object.keys(report.signals).filter(id => report.signals[id].votes),
+      config_hash: report.configHash, cycles: report.cycles, disclosure: report.disclosure,
+      voting: Object.fromEntries(HORIZON_SET.map(z => [z.key, report.byHorizon[z.key].voting])),
+      badges: Object.fromEntries(HORIZON_SET.map(z => [z.key, report.byHorizon[z.key].badge])),
     }, null, 2));
   } catch (e) {
     console.error(`backtest failed: ${e.message}`);
