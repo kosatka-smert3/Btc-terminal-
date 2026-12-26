@@ -2,630 +2,436 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="referrer" content="no-referrer">
-<title>BTC signal terminal</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>BTCUSD Signal Terminal v3.2</title>
 <style>
-:root{color-scheme:light;--bg:#f5f5f2;--card:#fff;--text:#1b1d1f;--muted:#5d636b;--line:#d8d8d2;
---link:#1257b0;--good:#1d6b3a;--warn:#8a5a00;--bad:#a12b2b;--info:#4b3f9e}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111315;--card:#1b1e21;--text:#e9eaec;
---muted:#a2a9b1;--line:#32363b;--link:#8ab8f5;--good:#72d096;--warn:#e8b75a;--bad:#f08b8b;--info:#b4a9f5}}
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14171c;--mut:#59616e;--line:#d8dce3;--ok:#137a3e;--mid:#946200;--bad:#b3261e;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--fg:#e8eaee;--mut:#9aa3b2;--line:#2d323c;--ok:#5fd08a;--mid:#e5b454;--bad:#ff8a80;color-scheme:dark}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,sans-serif;
-padding:env(safe-area-inset-top,0) 12px calc(env(safe-area-inset-bottom,0) + 24px);
-max-width:640px;margin-inline:auto;overflow-wrap:anywhere}
-h1{font-size:1.6rem;margin:4px 0}h2{font-size:1.15rem;margin:24px 0 8px}
-h3{font-size:.95rem;margin:14px 0 6px;color:var(--muted);text-transform:capitalize}
-a{color:var(--link)}
-.muted{color:var(--muted);font-size:.85rem}
-.num{text-align:right;font-variant-numeric:tabular-nums}
-.panel,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0}
-.banner{border:2px solid var(--warn);border-radius:10px;padding:10px;margin:10px 0;background:var(--card)}
-[hidden]{display:none!important}
-.stale-verdict{border-color:var(--warn);border-style:dashed}
-dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0}
-dt{color:var(--muted)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
-#sparkline{display:block;width:100%;height:56px;color:var(--link)}
-.badge{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:1px 9px;
-margin:2px 4px 2px 0;font-size:.78rem;font-weight:600}
-.ok,.fresh{color:var(--good)}.fallback,.aging,.provisional{color:var(--warn)}
-.stale,.unread{color:var(--bad)}.context,.manual{color:var(--info)}
-.card-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
-.card-head strong{font-size:1rem}
-.value{font-size:1.35rem;text-align:right;font-variant-numeric:tabular-nums}
-.links{display:flex;flex-wrap:wrap;gap:0 14px}
-.links a,summary{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
-button,input,select,textarea{font:inherit;color:var(--text);background:var(--card);
-border:1px solid var(--line);border-radius:8px;min-height:44px;padding:8px 12px}
-button{cursor:pointer;font-weight:600}
-.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-.row input,.row select{flex:1 1 120px;min-width:0}
-input[type=number]{text-align:right}
-textarea{width:100%;min-height:110px}
-.tabs{display:flex;gap:6px;overflow-x:auto}
-.tabs button{flex:1 0 auto}
-.tabs button[aria-selected=true]{border:2px solid var(--link);color:var(--link)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:640px;margin:auto;padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(24px + env(safe-area-inset-bottom,0px))}
+h1{font-size:18px}h2{font-size:16px;margin:20px 0 8px}h3{font-size:14px;margin:12px 0 6px;color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;min-width:0}
+.primary{border:2px solid var(--fg)}
+.big{font-size:20px;font-weight:700}
+.row{display:flex;justify-content:space-between;gap:12px}
+.row>:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.mut{color:var(--mut);font-size:13px}
+.tag{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:0 8px;margin:2px 4px 2px 0;font-size:12px}
+.fresh,.ok{color:var(--ok)}.aging,.fallback,.manual,.provisional{color:var(--mid)}.stale,.unread{color:var(--bad)}
+a,button,input,select,summary{min-height:44px}
+a{display:inline-flex;align-items:center;margin-right:14px;color:inherit}
+button,input,select,textarea{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-width:100%}
+button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+textarea{width:100%;height:120px}
+summary{display:flex;align-items:center}
+nav{display:flex;flex-wrap:wrap;gap:6px}
 .scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-size:.85rem}
-th,td{border-bottom:1px solid var(--line);padding:8px;text-align:left;vertical-align:top}
-td.num{text-align:right;white-space:nowrap}
-tr>:first-child{position:sticky;left:0;background:var(--card)}
+table{border-collapse:collapse;font-size:13px}
+td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right;white-space:nowrap}
+td:first-child,th:first-child{position:sticky;left:0;background:var(--card);text-align:left}
+#banner{border-color:var(--bad);color:var(--bad)}
 </style>
 </head>
 <body>
-<noscript><p class="banner">This page needs JavaScript. No data has been loaded.</p></noscript>
-
-<!-- Visible until data loads, so the page is never blank (R-16). -->
-<div id="banner" class="banner" role="status">No data loaded yet. Any verdict shown is not current.</div>
-
-<header id="verdict" class="panel stale-verdict">
-  <div class="muted">Directive vote</div>
-  <h1 id="v-label">No read</h1>
-  <div id="v-badges"><span class="badge provisional">Unvalidated</span><span id="v-manual" class="badge manual" hidden>Manual</span></div>
-  <div id="v-pending" class="muted" hidden></div>
-  <div id="v-note" class="muted" hidden></div>
-  <dl>
-    <dt>Composite (-1 to +1)</dt><dd id="v-composite">–</dd>
-    <dt>Confidence</dt><dd id="v-confidence">–</dd>
-    <dt>Coverage</dt><dd id="v-coverage">–</dd>
-    <dt>Agreement</dt><dd id="v-agreement">–</dd>
-    <dt>Generated at (UTC)</dt><dd id="v-generated">–</dd>
-  </dl>
-  <p><strong>What would change it:</strong> <span id="v-invalidation">No bias to invalidate</span></p>
-  <svg id="sparkline" viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="90-day composite history"></svg>
-  <div id="spark-note" class="muted">No history yet.</div>
-  <div class="muted">Source: this terminal’s scoring of the inputs below.</div>
-</header>
-
-<div class="panel">
-  <div class="card-head"><strong>BTC/USDT</strong><span id="price" class="value">–</span></div>
-  <div id="price-note" class="muted">Display only. It never changes the verdict. Source: Binance.</div>
-</div>
-
 <main>
-  <section><h2>Layer A: valuation and trend <span id="layer-A-score" class="muted"></span></h2><div id="layer-A"></div></section>
-  <section><h2>Layer B: macro <span id="layer-B-score" class="muted"></span></h2><div id="layer-B"></div></section>
-  <section><h2>Layer C: positioning and sentiment <span id="layer-C-score" class="muted"></span></h2><div id="layer-C"></div></section>
-  <section><h2>Context only (never votes)</h2><div id="context-cards"></div></section>
-
-  <section class="panel">
-    <h2>Paste ETF flows</h2>
-    <label for="paste">Paste Farside rows. Saved on this phone only, expires after 3 days, context only.</label>
-    <textarea id="paste" spellcheck="false"></textarea>
-    <div class="row"><button id="paste-parse" type="button">Read rows</button><button id="paste-clear" type="button">Clear saved</button></div>
-    <div id="paste-preview" aria-live="polite"></div>
-    <button id="paste-confirm" type="button" hidden>Confirm and save</button>
-  </section>
-
-  <section>
-    <h2>Screens</h2>
-    <div class="tabs" role="tablist">
-      <button type="button" role="tab" data-screen="crypto" aria-selected="true">Crypto</button>
-      <button type="button" role="tab" data-screen="bonds" aria-selected="false">Bonds</button>
-      <button type="button" role="tab" data-screen="fx" aria-selected="false">FX</button>
-      <button type="button" role="tab" data-screen="stocks" aria-selected="false">Stocks</button>
-    </div>
-    <div id="screen" class="panel" role="tabpanel">Screen detail arrives in M6.</div>
-  </section>
-
-  <section><h2>Zones</h2><div class="panel">Top and bottom zones are not built yet. They will never vote.</div></section>
-  <section><h2>Evidence</h2><div id="evidence" class="panel">No backtest applied; the verdict is unvalidated.</div></section>
-  <section><h2>Data quality</h2><div class="panel scroll"><table>
-    <thead><tr><th>Source</th><th>Last success</th><th>Age</th><th>Errors 24h</th><th>Fallback</th><th>Notes</th></tr></thead>
-    <tbody id="quality"></tbody>
-  </table></div></section>
-
-  <details class="panel"><summary>Limits of this page</summary>
-    <ul>
-      <li>About 3 Bitcoin cycles cannot prove an edge. The ETF era (from January 2024) may behave differently.</li>
-      <li>Weights and thresholds are untested placeholders. Net liquidity has weak evidence.</li>
-      <li>Bitcoin’s links with yields, the dollar and shares change direction between periods.</li>
-      <li>Backtests on FRED data use revised figures, not those first published.</li>
-      <li>Free and unofficial data sources can change or disappear. Coin Metrics may limit free history.</li>
-      <li>Credit-spread history is short (3 years), and S&amp;P 500 history on FRED covers 10 years. A signal with too little history becomes context only.</li>
-      <li>Sources differ in funding intervals, units, “24h” definitions and market closing times.</li>
-      <li>Manual entries can be mistyped or out of date. Reliable free exchange netflow is not available.</li>
-      <li>Scheduled updates can run late or stop. Some exchanges may block the server that fetches data.</li>
-    </ul>
-  </details>
+<h1>BTCUSD Signal Terminal</h1>
+<p class="mut">Bias with an evidence level. Not a trade signal or financial advice.</p>
+<div id="banner" class="card">Page not started. If this stays, engine.js failed to load or the browser is too old.</div>
+<div class="card"><div class="row"><span id="pair">BTC/USDT, display only</span><b id="tick">unread</b></div></div>
+<section id="verdicts"></section>
+<h2>Layers</h2><nav id="horizons"></nav><section id="layers"></section>
+<h2>Screens</h2><nav id="tabs"></nav><section id="screen"></section>
+<h2>Zones</h2><section id="zones"></section>
+<h2>Paste ETF flows</h2>
+<div class="card">
+<textarea id="paste" aria-label="Farside rows" placeholder="Paste Farside rows: 23 Dec 2026 ... Total (US$ m)"></textarea>
+<button id="parse">Parse</button> <button id="confirm" hidden>Confirm and save</button> <button id="clear">Clear</button>
+<p id="pasted" class="mut"></p>
+</div>
+<h2>Evidence</h2><section id="evidence"></section>
+<h2>Data quality</h2><section id="quality"></section>
+<h2>Limits</h2>
+<ul class="card mut">
+<li>About 3 Bitcoin cycles cannot prove an edge. The ETF era (from January 2024) may behave differently.</li>
+<li>Placeholder rules are untested. Net liquidity has weak evidence.</li>
+<li>BTC links with yields, the dollar and equities change sign between regimes.</li>
+<li>FRED backtests use revised data. FRED history is short for credit spreads and S&amp;P 500.</li>
+<li>Free and unofficial sources can change or disappear. Units, intervals and closing times differ.</li>
+<li>Manual entries can be mistyped or stale. They stay on this phone and do not reach the server forward log. Free reliable netflow is not available.</li>
+<li>Scheduled updates can run late or be disabled. Some exchanges block US runners.</li>
+</ul>
+<p class="mut">Data: Coin Metrics Community (CC BY-NC), CoinGecko, CoinPaprika, Coinalyze, FRED, alternative.me, DefiLlama, Deribit and the linked sources.</p>
 </main>
-
 <script type="module">
-import { CONFIG, scoreSignal, computeVerdict } from './engine.js';
+import { CONFIG, scoreSignal, computeVerdict, validateValue } from './engine.js';
 
-// ---------- old-browser shims ----------
-if (!AbortSignal.timeout) AbortSignal.timeout = ms => {
-  const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal;
-};
-if (!Promise.any) Promise.any = list => new Promise((res, rej) => {
-  let left = list.length;
-  if (!left) rej(new Error('all failed'));
-  list.forEach(p => Promise.resolve(p).then(res, () => { if (!--left) rej(new Error('all failed')); }));
-});
+if (!AbortSignal.timeout) AbortSignal.timeout = ms => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+if (!Promise.any) Promise.any = list => new Promise((yes, no) => { let n = list.length; list.forEach(p => Promise.resolve(p).then(yes, e => { if (!--n) no(e); })); });
 
-const HOUR = 36e5, DAY = 864e5;
 const $ = id => document.getElementById(id);
-const el = (tag, text, cls) => {
-  const n = document.createElement(tag);
-  if (text !== undefined && text !== null) n.textContent = text;
-  if (cls) n.className = cls;
-  return n;
-};
-const fmt = v => typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) < 1 ? 5 : 2 })
-  : v ?? '–';
-const when = t => t ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '–';
-const load = k => { try { return JSON.parse(localStorage.getItem(k)) || null; } catch { return null; } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+function el(tag, cls, ...kids) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...kids.flat().filter(k => k != null && k !== false).map(k => k instanceof Node ? k : String(k)));
+  return e;
+}
+const row = (a, b, cls) => el('div', 'row ' + (cls || ''), el('span', '', a), el('span', '', b));
+const tag = (t, cls) => el('span', 'tag ' + (cls || String(t).split(' ')[0].toLowerCase()), t);
+const fmt = v => v == null || v === '' ? 'unread' : typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) < 1 ? 4 : 2 }) : typeof v === 'boolean' ? (v ? 'yes' : 'no') : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${k}: ${fmt(x)}`).join(', ') : String(v);
+const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { alert('This phone blocked saving.'); } };
+const link = l => /^https:\/\//.test(l.url) ? Object.assign(el('a', '', l.text), { href: l.url, target: '_blank', rel: 'noopener noreferrer' }) : null;
+const manual = (id, days) => { const m = read('m:' + id); return m && Date.now() - m.at < days * 864e5 ? m : null; };
 
-let data = null, offline = false;
-let manual = load('btc32-manual') || {};
-const open = new Set();
+const HZ = [['1d', 'Daily', 'verdict_daily', 'daily'], ['7d', 'Weekly', 'verdict_weekly', 'weekly'], ['14d', '14-day', 'verdict_14d', '14d'], ['28d', 'Monthly', 'verdict', 'monthly']];
+const fred = id => ({ text: 'FRED ' + id, url: 'https://fred.stlouisfed.org/series/' + id });
+const L = (text, url) => ({ text, url });
+const CM = L('Coin Metrics', 'https://charts.coinmetrics.io/crypto-data/');
+const CB = L('Coinbase', 'https://www.coinbase.com/price/bitcoin');
+const CA = L('Coinalyze', 'https://coinalyze.net/bitcoin/funding-rate/');
+const OKX = L('OKX', 'https://www.okx.com/trade-swap/btc-usdt-swap');
+const DER = L('Deribit', 'https://www.deribit.com/statistics/BTC/volatility-index');
+const yahoo = s => L('Yahoo ' + s, 'https://finance.yahoo.com/quote/' + encodeURIComponent(s));
+const SCORE = 'score';
+// [layer, cluster, id, label, unit or SCORE, stale days, why, links, aliases, context only]
+const CAT = [
+  ['A', 'Valuation', 'mvrv', 'MVRV', 'ratio', 3, 'Market value against holders’ cost.', [CM, L('BGeometrics (cross-check)', 'https://charts.bgeometrics.com/')], ['MVRV']],
+  ['A', 'Valuation', 'mayer', 'Mayer multiple', 'ratio', 1.5, 'Price against its 200-day average.', [CM, CB]],
+  ['A', 'Valuation', 'puell', 'Puell multiple', 'ratio', 3, 'Miner revenue against its yearly mean.', [CM, L('Blockchain.com', 'https://www.blockchain.com/explorer/charts/miners-revenue')]],
+  ['A', 'Trend', 'regime', 'Trend regime', SCORE, 1.5, 'Price against 200-day and 200-week averages.', [CM, CB]],
+  ['A', 'Miners', 'hash_ribbon', 'Hash ribbon', SCORE, 3, 'Miner stress and recovery.', [CM, L('mempool.space', 'https://mempool.space/graphs/mining/hashrate-difficulty')], ['hashRibbon'], true],
+  ['B', 'Liquidity', 'net_liquidity', 'Net liquidity 13-week z-score', 'z', 10, 'Dollar liquidity backdrop.', [fred('WALCL'), L('FiscalData TGA', 'https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/')], ['netLiquidity']],
+  ['B', 'Liquidity', 'stablecoins', 'Stablecoins, 30-day change', '%', 3, 'Crypto-native liquidity.', [L('DefiLlama', 'https://defillama.com/stablecoins')], ['stablecoin_supply', 'stables']],
+  ['B', 'Rates and USD', 'DGS2', '2-year yield, 20-obs change', 'bp', 5, 'Policy rate expectations.', [fred('DGS2'), L('US Treasury', 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve')], ['dgs2']],
+  ['B', 'Rates and USD', 'DFII10', 'Real yield, 20-obs change', 'bp', 5, 'Real cost of money.', [fred('DFII10'), L('US Treasury', 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve')], ['dfii10']],
+  ['B', 'Rates and USD', 'dxy', 'Dollar index, 20-obs change', '%', 5, 'A stronger dollar tends to weigh on BTC.', [yahoo('DX-Y.NYB')], ['DX-Y.NYB']],
+  ['B', 'Risk appetite', 'BAMLH0A0HYM2', 'High-yield spread, 20-obs change', 'bp', 5, 'Credit stress.', [fred('BAMLH0A0HYM2')], ['hy_spread', 'credit_spread']],
+  ['B', 'Risk appetite', 'VIX', 'VIX', 'index', 5, 'Equity fear.', [yahoo('^VIX'), fred('VIXCLS')], ['vix']],
+  ['B', 'Risk appetite', 'equity_trend', 'Equity trend', SCORE, 5, 'S&P 500 and Nasdaq against 200-day averages.', [yahoo('^GSPC'), fred('SP500')], ['equityTrend']],
+  ['C', 'Leverage', 'funding', 'Funding, OI-weighted', '% per 8h', 1, 'Crowded positioning.', [CA, OKX], ['funding_oiw', 'fundingOIW']],
+  ['C', 'Leverage', 'oi_price', 'Open interest against price', SCORE, 1, 'Leverage building or leaving.', [CA, OKX], ['oiPrice', 'open_interest']],
+  ['C', 'Leverage', 'basis', 'Quarterly basis', '%', 1, 'Cost of leveraged long exposure.', [DER]],
+  ['C', 'Sentiment', 'fear_greed', 'Fear and Greed', 'index', 3, 'Crowd mood, read contrarily.', [L('alternative.me', 'https://alternative.me/crypto/fear-and-greed-index/')], ['fng', 'fearGreed']],
+  ['C', 'Flows', 'netflow', 'Exchange netflow (manual)', 'BTC', 7, 'Coins moving to or from exchanges.', [L('Coinglass', 'https://www.coinglass.com/Balance')], [], true]
+];
 
-// ---------- source links (used when latest.json has none) ----------
-const U = {
-  cm: ['Coin Metrics', 'https://charts.coinmetrics.io/crypto-data/'],
-  cb: ['Coinbase', 'https://www.coinbase.com/price/bitcoin'],
-  kr: ['Kraken', 'https://www.kraken.com/prices/bitcoin'],
-  bg: ['BGeometrics', 'https://bitcoin-data.com'],
-  bc: ['Blockchain.com', 'https://www.blockchain.com/explorer/charts'],
-  mp: ['mempool.space', 'https://mempool.space/graphs/mining/hashrate-difficulty'],
-  cz: ['Coinalyze', 'https://coinalyze.net/bitcoin/'],
-  okx: ['OKX', 'https://www.okx.com/trade-swap/btc-usdt-swap'],
-  hl: ['Hyperliquid', 'https://app.hyperliquid.xyz/trade/BTC'],
-  db: ['Deribit', 'https://www.deribit.com/statistics/BTC/volatility-index'],
-  ll: ['DefiLlama', 'https://defillama.com/stablecoins'],
-  fg: ['alternative.me', 'https://alternative.me/crypto/fear-and-greed-index/'],
-  fd: ['FiscalData', 'https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/'],
-  ny: ['New York Fed', 'https://www.newyorkfed.org/markets/data-hub'],
-  ts: ['US Treasury', 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates'],
-  cg: ['Coinglass', 'https://www.coinglass.com/bitcoin-etf'],
-};
-const fred = id => ['FRED', `https://fred.stlouisfed.org/series/${id}`];
-const yahoo = s => ['Yahoo', `https://finance.yahoo.com/quote/${s}`];
-const LINKS = {
-  mvrv: [U.cm, U.bg], btc_close: [U.cm, U.cb, U.kr], revenue: [U.cm, U.bc], hashrate: [U.cm, U.mp],
-  walcl: [fred('WALCL')], wdtgal: [fred('WDTGAL'), U.fd], rrp: [fred('RRPONTSYD'), U.ny],
-  stablecoins: [U.ll], dgs2: [fred('DGS2'), U.ts], dfii10: [fred('DFII10'), U.ts],
-  dxy: [yahoo('DX-Y.NYB')], hy_oas: [fred('BAMLH0A0HYM2')],
-  vix: [yahoo('%5EVIX'), fred('VIXCLS')],
-  vix3m: [yahoo('%5EVIX3M'), ['Cboe', 'https://www.cboe.com/tradable_products/vix/']],
-  sp500: [yahoo('%5EGSPC'), fred('SP500')], nasdaq: [yahoo('%5EIXIC'), fred('NASDAQCOM')],
-  funding: [U.cz, U.okx, U.hl, U.db], oi: [U.cz, U.okx], btc: [['Binance', 'https://www.binance.com/en/trade/BTC_USDT'], U.cb],
-  basis: [U.db], fng: [U.fg], liquidations: [U.cz], long_short: [U.cz], dvol: [U.db], skew: [U.db],
-  etf_flows: [U.cg], netflow: [['Coinglass', 'https://www.coinglass.com/Balance']],
-};
+let D = null, failed = '', hz = '1d', tab = 'crypto', draft = null;
+const names = c => [c[2], ...(c[8] || [])];
+const pick = (obj, keys) => { for (const k of keys) { const x = Array.isArray(obj) ? obj.find(o => o && o.id === k) : obj?.[k]; if (x != null) return x; } return null; };
+const signalsFor = h => { const s = D?.signals; return pick(s, [h[0], h[3], h[2]]) ?? s ?? {}; };
 
-// ---------- cards ----------
-const C = (title, why, series) => ({ title, why, series });
-const CARDS = {
-  mvrv: C('MVRV', 'Market value against the value at which coins last moved.', ['mvrv']),
-  mayer: C('Mayer multiple', 'Price against its 200-day average.', ['btc_close']),
-  puell: C('Puell multiple', 'Miner revenue against its yearly average.', ['revenue']),
-  regime: C('Trend regime', 'Price against its 200-day and 200-week averages.', ['btc_close']),
-  netliq: C('Net liquidity', 'Fed assets less cash held by the Treasury and reverse repo.', ['walcl', 'wdtgal', 'rrp']),
-  stablecoins: C('Stablecoin supply', 'Change in dollar tokens available to the crypto market.', ['stablecoins']),
-  dgs2: C('2-year yield', 'Tracks expected interest rates.', ['dgs2']),
-  dfii10: C('10-year real yield', 'Return available on safe assets after inflation.', ['dfii10']),
-  dxy: C('Dollar index', 'Dollar strength often weighs on risk assets.', ['dxy']),
-  hy_oas: C('High-yield spread', 'Extra yield demanded to lend to weaker companies.', ['hy_oas']),
-  vix: C('VIX and VIX3M', 'Expected share-market turbulence.', ['vix', 'vix3m']),
-  equity_trend: C('Share trend', 'S&P 500 and Nasdaq against 200-day averages.', ['sp500', 'nasdaq']),
-  funding: C('Funding rate', 'Cost of holding leveraged positions.', ['funding']),
-  oi_price: C('Open interest and price', 'Shows whether leverage is building or unwinding.', ['btc', 'oi', 'funding']),
-  basis: C('Futures basis', 'Premium of dated futures over spot.', ['basis']),
-  fng: C('Fear and Greed', 'Crowd mood, read as a contrary signal.', ['fng']),
-  hash_ribbon: C('Hash ribbon', 'Stress and recovery among miners.', ['hashrate']),
-  liquidations: C('Liquidations', 'Forced closing of leveraged positions.', ['liquidations']),
-  long_short: C('Long/short ratio', 'Balance of positioning.', ['long_short']),
-  dvol: C('DVOL', 'Expected Bitcoin volatility.', ['dvol']),
-  skew: C('Options skew', 'Relative demand for downside protection.', ['skew']),
-  etf_flows: C('ETF flows', 'Money moving into or out of spot funds.', ['etf_flows']),
-  netflow: C('Exchange netflow', 'Coins moving to or from exchanges.', ['netflow']),
-};
-
-// ---------- manual entry ----------
-const staleMs = id => CONFIG.series[id]?.stale ?? DAY;
-const CARD_KEY = { mayer: 'btc_close', regime: 'btc_close', puell: 'revenue', equity_trend: 'sp500',
-  oi_price: 'oi', hash_ribbon: 'hashrate' };
-const isContext = id => CONFIG.context.includes(id);
-const active = id => {
-  const r = manual[id];
-  return r && Date.now() - r.at <= staleMs(CARD_KEY[id] ?? id) ? r : null;
-};
-// Level history is usable only if latest.json publishes it (never for percentile-only series).
-const levels = (id, n) => {
-  const h = data?.history?.[id];
-  return data?.series?.[id] && !data.series[id].derivedOnly && h?.length >= n ? h.map(r => r.v) : null;
-};
-// A typed value is current; asOf is offset only to clear engine.js publication lags.
-const asOfFor = (id, now) => {
-  const lag = CONFIG.series[id]?.lag;
-  return new Date(now - (lag === 'bday' ? 4 * DAY : lag === 'day' ? DAY : 0)).toISOString();
-};
-const CHANGE = { dgs2: 20, dfii10: 20, dxy: 20, hy_oas: 20, stablecoins: 30 };
-
-function numberForm(id) {
-  if (CHANGE[id]) {
-    const n = CHANGE[id];
-    return { fields: [['now', 'Latest value'], ['then', `${n} observations ago`]],
-      build: (f, t) => ({ series: Array(n).fill(f.then).concat(f.now), asOf: asOfFor(id, t) }) };
+// Manual voting. The engine call shapes are assumed, so they are used only if
+// recomputing the unmodified signals reproduces the published composite.
+function verdictFor(h) {
+  const published = D?.[h[2]] || {};
+  const sigs = signalsFor(h);
+  const edits = CAT.filter(c => !c[9]).map(c => ({ c, m: manual(c[2], c[5]), old: pick(sigs, names(c)) })).filter(e => e.m && e.old);
+  if (!edits.length) return { v: published };
+  try {
+    const copy = JSON.parse(JSON.stringify(sigs));
+    const base = computeVerdict(JSON.parse(JSON.stringify(sigs)), { horizon: h[0], config: CONFIG });
+    if (!(Math.abs(base.composite - published.composite) < 0.005)) throw new Error('engine check did not match');
+    for (const { c, m } of edits) {
+      const target = pick(copy, names(c));
+      const out = c[4] === SCORE ? m.v : scoreSignal(c[2], { ...target, value: m.v }, CONFIG);
+      const score = typeof out === 'number' ? out : out?.score;
+      if (![-2, -1, 0, 1, 2].includes(score)) throw new Error(c[3] + ' could not be scored');
+      Object.assign(target, { value: m.v, score, status: 'manual' });
+    }
+    return { v: { ...published, ...computeVerdict(copy, { horizon: h[0], config: CONFIG }), badge: 'Manual' } };
+  } catch (e) {
+    return { v: published, note: `Manual entry saved, but this verdict was not re-scored: ${e.message}.` };
   }
-  if (id === 'fng') return { fields: [['value', 'Index 0 to 100']], build: (f, t) => ({ ...f, asOf: asOfFor('fng', t) }) };
-  if (id === 'vix') return { fields: [['vix', 'VIX'], ['vix3m', 'VIX3M']],
-    build: (f, t) => ({ ...f, asOf: { vix: asOfFor('vix', t), vix3m: asOfFor('vix3m', t) } }) };
-  if (id === 'basis') return { fields: [['future', 'Futures price'], ['index', 'Index price'], ['days', 'Days to expiry']],
-    build: (f, t) => ({ ...f, asOf: asOfFor('basis', t) }) };
-  if (id === 'oi_price') return { fields: [['price', 'Price now'], ['price24hAgo', 'Price 24 h ago'],
-    ['oi', 'Open interest now'], ['oi24hAgo', 'Open interest 24 h ago'], ['funding', 'Funding, % per 8 h']],
-    build: (f, t) => ({ ...f, asOf: new Date(t).toISOString() }) };
-  const h = id === 'funding' ? levels('funding', 90) : id === 'puell' ? levels('revenue', 365) : null;
-  if (!h) return null;
-  return id === 'funding'
-    ? { fields: [['value', 'Funding, % per 8 h']],
-      build: (f, t) => ({ value: f.value, history: h.slice(0, -1).concat(f.value), asOf: asOfFor('funding', t) }) }
-    : { fields: [['value', 'Issuance plus fees, USD/day']],
-      build: (f, t) => ({ revenue: h.slice(0, -1).concat(f.value), asOf: asOfFor('revenue', t) }) };
 }
 
-function evaluate(id, rec) {
-  if (isContext(id)) return { score: null, status: 'context', manual: true };
-  if (rec.pick !== undefined) return { score: Number(rec.pick), status: 'ok', reason: null, manual: true };
-  const form = numberForm(id), now = Date.now();
-  if (!form) return { score: null, status: 'unread', reason: 'history unavailable; choose a direction', manual: true };
-  return scoreSignal(id, { ...form.build(rec.fields, rec.at), manual: true, now: new Date(now).toISOString() });
+function ageClass(asOf, days) {
+  let t = Date.parse(asOf);
+  if (!t) return 'unread';
+  if (String(asOf).length === 10) t += 864e5;
+  const r = (Date.now() - t) / (days * 864e5);
+  return r < 0.5 ? 'fresh' : r <= 1 ? 'aging' : 'stale';
 }
 
-function manualBox(id) {
-  const box = el('details');
-  box.open = open.has(id);
-  box.addEventListener('toggle', () => box.open ? open.add(id) : open.delete(id));
-  box.append(el('summary', 'Manual override'));
-  const row = el('div', null, 'row'), inputs = {};
-  const context = isContext(id);
-  const form = context ? (id === 'hash_ribbon' ? null : { fields: [['value', 'Value']] }) : numberForm(id);
-  let select = null;
-  if (form) {
-    for (const [name, label] of form.fields) {
-      const input = el('input');
-      input.type = 'number'; input.step = 'any'; input.inputMode = 'decimal';
-      input.placeholder = label; input.setAttribute('aria-label', label);
-      input.value = manual[id]?.fields?.[name] ?? '';
-      inputs[name] = input; row.append(input);
+function override(id, unit, days, choices) {
+  const m = manual(id, days);
+  const opts = choices || (unit === SCORE ? [2, 1, 0, -1, -2] : null);
+  const input = opts
+    ? el('select', '', [el('option', '', 'Manual: none'), ...opts.map(o => el('option', '', o))])
+    : Object.assign(el('input'), { type: 'number', step: 'any', placeholder: 'Manual ' + (unit || 'value') });
+  if (opts) input.options[0].value = '';
+  input.value = m ? String(m.v) : '';
+  input.setAttribute('aria-label', 'Manual override ' + id);
+  const save = el('button', '', 'Save'), clear = el('button', '', 'Clear');
+  save.onclick = () => {
+    if (input.value === '') return;
+    const v = choices ? input.value : Number(input.value);
+    if (!choices) {
+      let ok = Number.isFinite(v);
+      try { const r = validateValue(id, v); ok = ok && r !== false && r?.ok !== false && r?.valid !== false; } catch {}
+      if (!ok) return alert('Value rejected: check the range and unit.');
     }
-  } else {
-    select = el('select');
-    select.setAttribute('aria-label', 'Manual reading');
-    const options = id === 'hash_ribbon'
-      ? [['capitulation', 'Capitulation'], ['recovery', 'Recovery cross'], ['none', 'No signal']]
-      : [['1', 'Bullish (+1)'], ['0', 'Neutral (0)'], ['-1', 'Bearish (-1)']];
-    for (const [v, t] of [['', 'Choose…'], ...options]) { const o = el('option', t); o.value = v; select.append(o); }
-    select.value = manual[id]?.pick ?? '';
-    row.append(select);
-  }
-  const set = el('button', 'Save'), clear = el('button', 'Clear');
-  const note = el('div', 'Saved on this phone only. Expires at the card’s stale limit.', 'muted');
-  set.type = clear.type = 'button';
-  set.onclick = () => {
-    const rec = { at: Date.now() };
-    if (select) {
-      if (!select.value) { note.textContent = 'Choose a reading first.'; return; }
-      rec.pick = select.value;
-    } else {
-      rec.fields = {};
-      for (const [name, input] of Object.entries(inputs)) {
-        if (input.value.trim() === '') { note.textContent = 'Fill in every field.'; return; }
-        rec.fields[name] = Number(input.value);
-      }
-    }
-    const result = evaluate(id, rec);
-    if (result.status === 'unread') { note.textContent = result.reason; return; }
-    manual[id] = rec;
-    const kept = save('btc32-manual', manual);
-    render();
-    if (!kept) $('banner').textContent = 'This phone could not save the entry. It lasts until the page closes.';
+    write('m:' + id, { v, at: Date.now() }); render();
   };
-  clear.onclick = () => { delete manual[id]; save('btc32-manual', manual); render(); };
-  row.append(set, clear);
-  box.append(row, note);
-  return box;
+  clear.onclick = () => { write('m:' + id, null); render(); };
+  return el('details', '', el('summary', '', m ? `Manual: ${m.v}` : 'Manual override'), input, ' ', save, ' ', clear,
+    el('div', 'mut', `On this phone only. Expires after ${days} days.`));
 }
 
-// ---------- rendering ----------
-const badge = (text, cls) => el('span', text, `badge ${cls}`);
-const sourceDown = id => {
-  const q = data?.quality?.[data?.series?.[id]?.source];
-  return !!q?.last_success && Date.now() - Date.parse(q.last_success) > DAY;
-};
-function scores() {
-  const out = { ...(data?.signals ?? {}) };
-  let changed = false;
-  for (const [id, c] of Object.entries(CARDS)) {
-    if (isContext(id)) continue;
-    const rec = active(id);
-    if (rec) { out[id] = evaluate(id, rec); changed = true; }
-    else if (out[id]?.status === 'ok' && c.series.some(sourceDown)) {
-      out[id] = { score: null, status: 'unread', reason: 'source has had no success for 24 hours' };
-      changed = true;
-    }
-  }
-  return { out, changed };
+const SKIP = new Set(['id', 'label', 'value', 'unit', 'as_of', 'source', 'status', 'reason', 'why', 'links', 'manual', 'display', 'context_only', 'pts', 'history', 'score', 'inputs']);
+function card(x, days, id) {
+  const m = manual(id, days);
+  const restricted = /yahoo|s&p|nasdaq|cboe|\bice\b|bofa|blockchain\.com|mempool|kraken|coinbase|hyperliquid|bgeometrics/i.test(x.source || '');
+  const shown = m ? fmt(m.v) : x.display || (restricted ? 'withheld (licence)' : fmt(x.value));
+  const status = x.status || (x.value == null ? 'unread' : 'ok');
+  return el('div', 'card',
+    row(el('b', '', x.label || id), `${shown} ${x.unit === SCORE ? 'score' : x.unit || ''}`),
+    el('div', 'mut ' + ageClass(m ? new Date(m.at).toISOString() : x.as_of, days), m ? 'Entered ' + new Date(m.at).toLocaleString() : `As of ${x.as_of || 'unknown'} (${ageClass(x.as_of, days)})`),
+    el('div', 'mut', 'Source: ' + (m ? 'manual' : x.source || 'not reported')),
+    tag(status), x.context_only && tag('context only', 'mut'), /provisional|placeholder/i.test(x.tag || x.rule || '') && tag('provisional'), m && tag('Manual'),
+    x.score != null && tag('score ' + x.score, 'mut'),
+    x.reason && el('div', 'unread', x.reason),
+    Object.entries(x).filter(([k, v]) => !SKIP.has(k) && v != null).map(([k, v]) => row(k.replaceAll('_', ' '), fmt(v), 'mut')),
+    el('div', 'mut', x.why || ''),
+    el('div', '', (x.links || []).map(link)),
+    override(id, x.unit, days));
 }
 
-function seriesBlock(id) {
-  const s = data?.series?.[id], box = el('div');
-  box.append(el('div', `${id}: ${fmt(s?.value)} ${s?.value == null ? '' : s.unit ?? ''}`, 'value'));
-  let age = 'unread';
-  if (s?.as_of) {
-    const a = Date.now() - Date.parse(s.as_of);
-    age = a < staleMs(id) / 2 ? 'fresh' : a <= staleMs(id) ? 'aging' : 'stale';
-  }
-  const line = el('div', `As of ${when(s?.as_of)} · ${s?.source ?? 'no source'} `, 'muted');
-  line.append(badge(s?.as_of ? age : 'no date', age));
-  box.append(line);
-  if (s?.percentile !== undefined)
-    box.append(el('div', `Percentile ${fmt(s.percentile)} · change ${fmt(s.change)}${s.as_of ? ' · as of ' + when(s.as_of) : ''} · ${s.source}`, 'muted'));
-  return box;
+function spark(list) {
+  const v = (Array.isArray(list) ? list : []).slice(-90).map(p => Array.isArray(p) ? p[1] : p?.composite ?? p?.value ?? p).filter(Number.isFinite);
+  if (v.length < 2) return el('div', 'mut', '90-day history: unread');
+  const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'polyline');
+  s.setAttribute('viewBox', '0 -1.05 89 2.1'); s.setAttribute('preserveAspectRatio', 'none'); s.setAttribute('width', '100%'); s.setAttribute('height', '48');
+  s.setAttribute('aria-label', 'Composite, last 90 days');
+  p.setAttribute('points', v.map((y, i) => `${i * 89 / (v.length - 1)},${-y}`).join(' '));
+  p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('vector-effect', 'non-scaling-stroke');
+  s.append(p);
+  return s;
 }
 
-function card(id, score) {
-  const c = CARDS[id], node = el('article', null, 'card'), rec = active(id);
-  const s = c.series.map(k => data?.series?.[k]);
-  const signal = score ?? data?.signals?.[id];
-  const head = el('div', null, 'card-head');
-  head.append(el('strong', c.title),
-    el('span', typeof signal?.score === 'number' ? `${signal.score > 0 ? '+' : ''}${signal.score}` : '', 'value'));
-  const badges = el('div');
-  const gated = !isContext(id) && data?.signals?.[id]?.status === 'context';
-  const status = isContext(id) || signal?.status === 'context' ? 'context only'
-    : signal?.status !== 'ok' ? (s.some(x => x?.status === 'stale') ? 'stale' : 'unread')
-      : s.some(x => x?.status === 'fallback') ? 'fallback' : 'ok';
-  badges.append(badge(rec ? 'manual' : status, rec ? 'manual' : status.split(' ')[0]));
-  if (isContext(id) && !rec && s.every(x => !x || x.status === 'unread')) badges.append(badge('unread', 'unread'));
-  if (!isContext(id) && data?.signals?.[id]?.provisional !== false) badges.append(badge('provisional', 'provisional'));
-  node.append(head, badges, el('div', c.why));
-  // A manual value may vote (A-15), but the failed gate stays visible.
-  if (gated && rec) node.append(el('div', data.signals[id].reason, 'muted'));
-  c.series.forEach(k => node.append(seriesBlock(k)));
-  if (rec) {
-    const text = rec.fields ? Object.entries(rec.fields).map(([k, v]) => `${k} ${fmt(v)}`).join(', ')
-      : `choice ${rec.pick}`;
-    node.append(el('div', `Manual: ${text} · entered ${when(rec.at)} on this phone`, 'manual'));
-  }
-  const reason = signal?.reason ?? s.find(x => x?.reason)?.reason;
-  if (reason) node.append(el('div', reason, 'muted'));
-  const links = el('div', null, 'links'), seen = new Set();
-  for (const k of c.series) {
-    const remote = data?.series?.[k]?.human_url;
-    for (const [name, url] of remote?.length ? remote.map(x => [x.name, x.url]) : LINKS[k] ?? []) {
-      if (seen.has(url) || !String(url).startsWith('https://')) continue;
-      seen.add(url);
-      const a = el('a', name);
-      a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      links.append(a);
-    }
-  }
-  node.append(links, manualBox(id));
-  return node;
-}
-
-function renderCards(all) {
-  for (const [layer, clusters] of Object.entries(CONFIG.layers)) {
-    const box = $(`layer-${layer}`);
-    box.replaceChildren();
-    for (const [name, ids] of Object.entries(clusters)) {
-      box.append(el('h3', name.replace('_', ' and ')));
-      ids.forEach(id => box.append(card(id, all[id])));
-    }
-  }
-  $('context-cards').replaceChildren(...CONFIG.context.map(id => card(id)));
-  const etf = etfSaved();
-  if (etf) $('context-cards').append(el('div',
-    `Pasted ETF flows (US$ m): ${sumText(etf.sums)} · rows to ${etf.asOf} · Farside, pasted ${when(etf.at)}`, 'card manual'));
-}
-
-function renderVerdict() {
-  const { out, changed } = scores();
-  const base = data?.verdict;
-  let v = base ? { ...base, layers: data.layers } : null, note = '';
-  const manualOn = Object.keys(CARDS).some(id => !isContext(id) && active(id));
-  if (changed) {
-    const fresh = computeVerdict({ scores: out, snapshot: true });
-    const held = base?.label && base.label !== 'No read' && fresh.composite !== null;
-    v = held ? computeVerdict({ scores: out, prevLabel: base.label,
-      prevOutsideCount: base.outsideCount ?? 0, snapshot: false }) : fresh;
-    if (held && fresh.label !== v.label)
-      note = `Current inputs read ${fresh.label}. The label changes only at the daily snapshot.`;
-  }
-  // Also covers an older latest.json that still carries a held label.
-  if (v && v.composite === null) v = {
-    ...v, label: 'No read', pendingLabel: null, invalidation: 'No bias to invalidate',
-  };
-  const old = !data || offline || Date.now() - Date.parse(data.generated_at) > 3 * HOUR;
-  $('verdict').classList.toggle('stale-verdict', old);
-  $('v-label').textContent = `${v?.label ?? 'No read'}${old && data ? ' (stale)' : ''}`;
-  $('v-manual').hidden = !manualOn;
-  if (!note && v?.pendingLabel) note = `Pending: ${v.pendingLabel}`;
-  $('v-pending').textContent = note;
-  $('v-pending').hidden = !note;
-  $('v-composite').textContent = fmt(v?.composite);
-  $('v-confidence').textContent = v?.confidence ? `${v.confidence.level} (${fmt(v.confidence.value)})` : '–';
-  const pct = x => typeof x === 'number' ? `${Math.round(x * 100)}%` : '–';
-  $('v-coverage').textContent = pct(v?.coverage);
-  $('v-agreement').textContent = pct(v?.agreement);
-  $('v-generated').textContent = when(data?.generated_at);
-  $('v-invalidation').textContent = v?.invalidation ?? 'No bias to invalidate';
-  $('v-badges').firstElementChild.textContent = base?.badge ?? 'Unvalidated';
-  $('v-note').textContent = base?.validation_note ?? '';
-  $('v-note').hidden = !base?.validation_note;
-  for (const layer of Object.keys(CONFIG.layers)) {
-    const s = v?.layers?.[layer]?.score;
-    $(`layer-${layer}-score`).textContent = typeof s === 'number' ? `score ${fmt(s)}` : 'unread';
-  }
-  $('banner').hidden = !old;
-  $('banner').textContent = !data ? 'Offline or no data file. The verdict is No read unless you enter values by hand.'
-    : `${offline ? 'Offline. ' : ''}Data from ${when(data.generated_at)} may be out of date. Treat the verdict as stale.`;
-  return out;
-}
-
-function renderSparkline() {
-  const h = (data?.composite_history ?? []).slice(-90);
-  const svg = $('sparkline'), NS = 'http://www.w3.org/2000/svg';
-  svg.replaceChildren();
-  const line = (points, opacity) => {
-    const p = document.createElementNS(NS, 'polyline');
-    p.setAttribute('points', points);
-    p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor');
-    p.setAttribute('stroke-width', '2'); p.setAttribute('opacity', opacity);
-    svg.append(p);
-  };
-  line('0,28 300,28', '.3');
-  const pts = h.map((r, i) => [h.length > 1 ? i * 300 / (h.length - 1) : 150, r.composite])
-    .filter(p => typeof p[1] === 'number').map(([x, c]) => `${x},${28 - c * 26}`);
-  if (pts.length) line(pts.length > 1 ? pts.join(' ') : `${pts[0]} ${pts[0]}`, '1');
-  $('spark-note').textContent = h.length ? `${h[0].date} to ${h.at(-1).date}, daily snapshots` : 'No history yet.';
-}
-
-let screen = 'crypto';
-function renderScreen() {
-  const box = $('screen'), entries = data?.screens?.[screen] ?? {};
-  box.replaceChildren();
-  for (const [key, x] of Object.entries(entries)) {
-    if (key === 'market') {
-      const m = data.series?.market;
-      for (const c of x.top10 ?? [])
-        box.append(el('div', `${String(c.symbol).toUpperCase()}: 24h ${fmt(c.change_24h_pct)}%, 7d ${fmt(c.change_7d_pct)}% · as of ${when(m?.as_of)} · ${x.source}`));
-      continue;
-    }
-    box.append(el('div', `${key}: ${fmt(x?.value)} ${x?.unit ?? ''} · as of ${when(x?.as_of)} · ${x?.source ?? 'no source'}`));
-  }
-  if (!box.childElementCount) box.textContent = 'No screen data. Fuller screens arrive in M6.';
-}
-document.querySelectorAll('[data-screen]').forEach(b => b.addEventListener('click', () => {
-  screen = b.dataset.screen;
-  document.querySelectorAll('[data-screen]').forEach(x => x.setAttribute('aria-selected', String(x === b)));
-  renderScreen();
-}));
-
-function renderPanels() {
-  const f = data?.forward_log;
-  $('evidence').textContent = `${data?.verdict?.validated_at
-    ? `Backtest applied, run ${when(data.verdict.validated_at)}. Badge: ${data.verdict.badge}.`
-    : 'No backtest applied; the verdict is unvalidated.'} Forward log: ${f
-    ? `${f.rows} days (${f.first_date ?? '–'} to ${f.last_date ?? '–'}), matured 7d ${f.matured['7d']}, 14d ${f.matured['14d']}, 28d ${f.matured['28d']}. As of ${when(data.generated_at)}, this terminal.`
-    : 'no data.'}`;
-  $('quality').replaceChildren(...Object.entries(data?.quality ?? {}).map(([name, q]) => {
-    const tr = el('tr');
-    const age = q.last_success ? (Date.now() - Date.parse(q.last_success)) / HOUR : null;
-    tr.append(el('td', name, age === null || age > 24 ? 'unread' : ''), el('td', when(q.last_success)),
-      el('td', age === null ? 'never' : `${age.toFixed(1)} h${age > 24 ? ' FLAG' : ''}`, 'num'),
-      el('td', q.errors_24h ?? 0, 'num'), el('td', q.fallback_used ? 'yes' : 'no'),
-      el('td', [q.attribution, ...(q.notes ?? [])].filter(Boolean).join('; ')));
-    return tr;
+function nav(id, items, current, set) {
+  $(id).replaceChildren(...items.map(([k, label]) => {
+    const b = el('button', '', label);
+    b.setAttribute('aria-pressed', k === current);
+    b.onclick = () => { set(k); render(); };
+    return b;
   }));
 }
 
-function render() {
-  const all = renderVerdict();
-  renderCards(all);
-  renderSparkline();
-  renderScreen();
-  renderPanels();
+function renderVerdicts() {
+  const old = !D || Date.now() - Date.parse(D.generated_at) > 108e5;
+  const msg = [!navigator.onLine && 'Offline.', failed, old && 'Data is missing or older than 3 hours: verdicts are stale.'].filter(Boolean).join(' ');
+  $('banner').textContent = msg; $('banner').hidden = !msg;
+  $('verdicts').replaceChildren(...HZ.map((h, i) => {
+    const { v, note } = verdictFor(h);
+    return el('div', 'card' + (i ? '' : ' primary'),
+      el('div', 'mut', h[1] + (i ? '' : ' (primary)')),
+      el('div', 'big', v.label || 'No read'), old && tag('stale'), tag(v.badge || 'Unvalidated'),
+      v.pending && el('div', 'mut', 'Pending: ' + fmt(v.candidate ?? v.pending)),
+      row('Composite', fmt(v.composite)), row('Coverage', fmt(v.coverage)), row('Confidence', fmt(v.confidence)), row('Agreement', fmt(v.agreement)),
+      el('div', 'mut', 'Invalidation: ' + fmt(v.invalidation)),
+      v.validation_note && el('div', 'mut', v.validation_note),
+      v.unread?.length ? el('div', 'unread', 'Unread: ' + [].concat(v.unread).map(fmt).join('; ')) : null,
+      note && el('div', 'unread', note),
+      el('div', 'mut', 'Generated: ' + (D?.generated_at || 'unread')),
+      !i && spark(D?.composite_history));
+  }));
 }
 
-// ---------- ETF paste (context only) ----------
-const etfSaved = () => { const r = load('btc32-etf'); return r && Date.now() - r.at <= 3 * DAY ? r : null; };
-const sumText = s => [1, 5, 20].map(n => `${n}-day ${s[n] === null ? 'needs more rows' : fmt(s[n])}`).join(', ');
-function parseFarside(text) {
-  const rows = new Map();
-  for (const line of text.split('\n')) {
-    const m = line.trim().match(/^(\d{1,2} [A-Za-z]{3} \d{4})\s+(.+)$/);
-    if (!m) continue;
-    const last = m[2].trim().split(/\s+/).at(-1).replace(/,/g, '');
-    const n = /^\(.*\)$/.test(last) ? -Number(last.slice(1, -1)) : Number(last);
-    const t = Date.parse(`${m[1]} UTC`);
-    if (Number.isFinite(n) && Number.isFinite(t)) rows.set(t, n);
+function renderLayers() {
+  nav('horizons', HZ.map(h => [h[0], h[1]]), hz, k => hz = k);
+  const h = HZ.find(x => x[0] === hz), sigs = signalsFor(h), layers = pick(D?.layers, [h[0], h[3], h[2]]) ?? D?.layers;
+  const out = [];
+  let layer = '', cluster = '';
+  for (const c of CAT) {
+    if (c[0] !== layer) { layer = c[0]; const l = pick(layers, [layer]); out.push(el('h2', '', 'Layer ' + layer), el('div', 'mut', 'Layer result: ' + fmt(l))); }
+    if (c[1] !== cluster) { cluster = c[1]; out.push(el('h3', '', cluster)); }
+    const sig = pick(sigs, names(c)) || {}, ser = pick(D?.series, names(c)) || {};
+    const x = { ...ser, ...sig };
+    x.value = c[4] === SCORE ? sig.score ?? null : sig.value ?? (c[4] === ser.unit ? ser.value : null);
+    Object.assign(x, { label: c[3], unit: c[4], why: c[6], links: ser.links || c[7], context_only: c[9] });
+    x.as_of ??= ser.as_of; x.source ??= ser.source;
+    out.push(card(x, c[5], c[2]));
   }
-  const sorted = [...rows].sort((a, b) => a[0] - b[0]);
-  if (!sorted.length) return null;
-  const sums = Object.fromEntries([1, 5, 20].map(n =>
-    [n, sorted.length >= n ? sorted.slice(-n).reduce((s, r) => s + r[1], 0) : null]));
-  return { sums, count: sorted.length, asOf: new Date(sorted.at(-1)[0]).toISOString().slice(0, 10) };
+  $('layers').replaceChildren(...out);
 }
-let pending = null;
-$('paste-parse').onclick = () => {
-  pending = parseFarside($('paste').value);
-  $('paste-preview').textContent = pending
-    ? `Read ${pending.count} rows to ${pending.asOf}. US$ m: ${sumText(pending.sums)}. Total is taken from the last column.`
-    : 'No dated rows found. Paste one row per line, ending in the Total column.';
-  $('paste-confirm').hidden = !pending;
-};
-$('paste').oninput = () => { pending = null; $('paste-confirm').hidden = true; };
-$('paste-confirm').onclick = () => {
-  const ok = pending && save('btc32-etf', { ...pending, at: Date.now() });
-  $('paste-preview').textContent = ok ? 'Saved on this phone for 3 days.' : 'Could not save on this phone.';
-  $('paste-confirm').hidden = true;
-  render();
-};
-$('paste-clear').onclick = () => {
-  try { localStorage.removeItem('btc32-etf'); } catch {}
-  $('paste').value = ''; $('paste-preview').textContent = 'Cleared.'; $('paste-confirm').hidden = true;
-  render();
-};
 
-// ---------- data refresh ----------
-async function refresh() {
+function table(head, rows) {
+  return el('div', 'card scroll', el('table', '', el('tr', '', head.map(h => el('th', '', h))), rows.map(r => el('tr', '', r.map(v => el('td', '', fmt(v)))))));
+}
+
+function renderScreen() {
+  nav('tabs', [['crypto', 'Crypto'], ['bonds', 'Bond'], ['fx', 'FX'], ['stocks', 'Stock']], tab, k => tab = k);
+  const s = D?.screens?.[tab];
+  if (!s || s.error) return $('screen').replaceChildren(el('div', 'card unread', s?.error || 'Screen not built: unread.'));
+  const out = [], item = (x, prefix = '') => x && out.push(card(x, x.manual?.stale_days || 5, prefix + x.id));
+  if (s.market_closed) out.push(el('div', 'card', tag('market closed', 'aging'), ' New York date ' + s.market_date));
+  if (tab === 'crypto') {
+    out.push(el('h3', '', 'Top 10'), el('div', 'mut', s.attribution || ''));
+    if (s.top10?.length) out.push(table(['Coin', 'Market cap', '24h volume', 'Vol/cap', '24h %', '7d %'], s.top10.map(c => [c.symbol || c.name, c.market_cap, c.volume_24h, c.vol_mcap, c.change_24h, c.change_7d])));
+    else out.push(el('div', 'card unread', 'Top 10 unread.'));
+    (s.global || []).forEach(x => item(x));
+    out.push(el('h3', '', 'Funding per venue (% per 8h)'));
+    if (s.venues?.length) out.push(table(['Venue', 'Rate', 'Annualised', 'Predicted', 'OI USD', 'Status', 'As of'], s.venues.map(v => [v.venue, v.display || v.rate, v.annualised, v.predicted, v.oi_usd, v.status, v.as_of])));
+    else out.push(el('div', 'card unread', 'Venue funding unread.'));
+    // Screen funding and basis share the manual ids of their voting inputs.
+    item(s.funding && { ...s.funding, id: 'funding' });
+    ['open_interest', 'liquidations_long', 'liquidations_short', 'long_short', 'stablecoins', 'basis', 'dvol', 'skew'].forEach(k => {
+      const x = s[k];
+      item(x && k === 'stablecoins' ? { ...x, id: 'stablecoin_level' } : x);
+    });
+    const etf = etfSums();
+    (s.pasted || []).forEach(x => {
+      const n = { etf_1d: 1, etf_5d: 5, etf_20d: 20 }[x.id];
+      item(n && etf?.sums[n] != null ? { ...x, value: etf.sums[n], status: 'ok', reason: null, as_of: etf.asOf, source: 'pasted Farside rows' } : x);
+    });
+    out.push(el('h3', '', 'Price and open interest'), table(['Window', 'Price %', 'OI %', 'Reading'], (s.price_oi || []).map(r => [r.window, r.price_change, r.oi_change, r.reading])));
+  } else {
+    if (s.curve) out.push(el('div', 'card', row('Curve', fmt(s.curve.tag)), row('Cut pricing', `${fmt(s.cut_pricing?.reading)} (${fmt(s.cut_pricing?.value_bp)} bp)`), row('60d BTC vs 2-year', fmt(s.corr_btc_2y_60d)), el('div', 'mut', `As of ${s.curve.as_of || 'unknown'}. ${s.curve.note} ${s.cut_pricing?.note || ''}`)));
+    if (tab === 'fx') out.push(el('div', 'card', row('USD breadth (0 to 3)', fmt(s.usd_breadth)), row('Carry stress', fmt(s.carry_stress))));
+    if (s.flags) out.push(el('div', 'card', Object.entries(s.flags).map(([k, v]) => row(k.replaceAll('_', ' '), fmt(v)))));
+    (s.cards || []).forEach(x => item(x, tab + ':'));
+  }
+  $('screen').replaceChildren(...out);
+}
+
+function renderZones() {
+  const z = D?.zones;
+  if (!z?.bottom) return $('zones').replaceChildren(el('div', 'card unread', z?.error || 'Zones not built: unread.'));
+  const etf = etfSums();
+  const out = [el('div', 'mut', z.note)];
+  for (const [side, title] of [['bottom', 'Bottom'], ['top', 'Top']]) {
+    const list = (z[side].conditions || []).map(c => {
+      const m = manual('z:' + c.id, c.manual?.stale_days || 3);
+      let met = c.met;
+      if (c.id === 't_etf' && etf?.turned != null) met = etf.turned;
+      if (m) met = m.v === 'met' ? true : m.v === 'not met' ? false : null;
+      return { ...c, met, m };
+    });
+    out.push(el('h3', '', `${title}: ${list.filter(c => c.met === true).length} of ${list.filter(c => c.met != null).length} readable conditions met`));
+    list.forEach(c => out.push(el('div', 'card',
+      row(c.label, c.met == null ? 'unread' : c.met ? 'met' : 'not met'),
+      row('Value', c.display || fmt(c.value)), row('Threshold', c.threshold),
+      el('div', 'mut ' + ageClass(c.as_of, c.manual?.stale_days || 3), 'As of ' + (c.id === 't_etf' && etf ? etf.asOf : c.as_of || 'unknown')),
+      el('div', 'mut', 'Source: ' + (c.m ? 'manual' : c.source || 'not reported')),
+      c.m && tag('Manual'), c.reason && c.met == null && el('div', 'unread', c.reason),
+      c.note && el('div', 'mut', c.note),
+      el('div', 'mut', 'Frequency near past tops or bottoms: ' + (c.near_extremes || 'not computed')),
+      el('div', '', (c.links || []).map(link)),
+      override('z:' + c.id, '', c.manual?.stale_days || 3, ['met', 'not met', 'unread']))));
+  }
+  const lv = z.levels || {};
+  out.push(el('h3', '', 'Levels'), el('div', 'card', Object.entries(lv).map(([k, v]) => row(k.replaceAll('_', ' '), v == null ? lv.display || 'unread' : fmt(v)))));
+  out.push(el('h3', '', 'Ranges'), el('div', 'card', (z.ranges || []).map(r => row(`${r.label} (${r.cycles} cycles, as of ${r.as_of || 'unknown'})`, r.low == null ? lv.display || 'unread' : `${fmt(r.low)} to ${fmt(r.high)}`))));
+  $('zones').replaceChildren(...out);
+}
+
+function renderEvidence() {
+  const f = D?.forward_log || {}, m = f.matured || {};
+  $('evidence').replaceChildren(el('div', 'card',
+    HZ.map(h => row(h[1], verdictFor(h).v.badge || 'Unvalidated')),
+    row('Forward log days', fmt(f.days)),
+    ['1d', '7d', '14d', '28d'].map(k => row('Matured ' + k, fmt(m[k] ?? f['matured_' + k]))),
+    el('div', 'mut', 'About 3 cycles of history. The ETF era may behave differently.')));
+}
+
+function renderQuality() {
+  const q = D?.quality || {};
+  const list = Array.isArray(q) ? q : Object.entries(q).map(([k, v]) => ({ source: k, ...v }));
+  $('quality').replaceChildren(...(list.length ? list.map(s => {
+    const age = (Date.now() - Date.parse(s.last_success)) / 36e5;
+    return el('div', 'card', el('b', '', s.source || s.name || 'source'), !(age <= 24) && tag('no success in 24h', 'stale'),
+      row('Last success', s.last_success || 'unread'), row('Age (hours)', Number.isFinite(age) ? fmt(age) : 'unread'),
+      row('Errors 24h', fmt(s.errors_24h ?? s.errors)), row('Fallback', fmt(s.fallback)), el('div', 'mut', s.notes ? fmt(s.notes) : ''));
+  }) : [el('div', 'card unread', 'Quality data unread.')]));
+}
+
+function etfSums(saved = read('etf')) {
+  if (!saved?.rows?.length || Date.now() - saved.at > 3 * 864e5) return null;
+  const v = saved.rows.map(r => r[1]);
+  const sum = (n, end = v.length) => end >= n ? v.slice(end - n, end).reduce((a, b) => a + b, 0) : null;
+  const now5 = sum(5), before = sum(5, v.length - 1);
+  return { sums: { 1: sum(1), 5: now5, 20: sum(20) }, turned: before == null ? null : before > 0 && now5 < 0, asOf: saved.rows.at(-1)[0] };
+}
+function parseFarside(text) {
+  const months = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' '), rows = new Map();
+  for (const line of text.split('\n')) {
+    const m = line.trim().match(/^(\d{1,2}) ([A-Za-z]{3}) (\d{4})\s+(.+)$/);
+    if (!m) continue;
+    const cells = m[4].trim().split(/\s+/), month = months.indexOf(m[2].toLowerCase());
+    const total = cells.at(-1).replaceAll(',', '').replace(/^\((.*)\)$/, '-$1');
+    if (month < 0 || cells.every(c => c === '-') || !/^-?\d+(\.\d+)?$/.test(total)) continue;
+    const day = `${m[3]}-${String(month + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    rows.set(day, Number(total));
+  }
+  return [...rows].sort((a, b) => a[0] < b[0] ? -1 : 1);
+}
+const etfText = s => s ? `1-day ${fmt(s.sums[1])}, 5-day ${fmt(s.sums[5])}, 20-day ${fmt(s.sums[20])} (US$ m), latest row ${s.asOf}. Context only.` : 'No current pasted flows.';
+$('parse').onclick = () => {
+  const rows = parseFarside($('paste').value);
+  draft = rows.length ? { rows, at: Date.now() } : null;
+  $('confirm').hidden = !draft;
+  $('pasted').textContent = draft ? `Parsed ${rows.length} rows. ${etfText(etfSums(draft))} Check, then confirm.` : 'No rows recognised.';
+};
+$('confirm').onclick = () => { write('etf', draft); $('confirm').hidden = true; render(); };
+$('clear').onclick = () => { write('etf', null); draft = null; $('paste').value = ''; $('confirm').hidden = true; render(); };
+
+function render() {
+  for (const fn of [renderVerdicts, renderLayers, renderScreen, renderZones, renderEvidence, renderQuality]) {
+    try { fn(); } catch (e) { console.error(e); failed = 'Part of the page could not be shown.'; $('banner').textContent = failed; $('banner').hidden = false; }
+  }
+  if (!draft) $('pasted').textContent = etfText(etfSums());
+}
+
+async function load() {
   try {
-    const res = await fetch('./data/latest.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
-    if (!res.ok) throw new Error('HTTP');
-    const json = await res.json();
-    if (!json?.generated_at) throw new Error('shape');
-    data = json; offline = false;
-  } catch { offline = true; }
-  // Do not rebuild cards while someone is typing.
-  if (document.activeElement?.closest('main details')) renderVerdict();
-  else render();
+    const r = await fetch('./data/latest.json', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const next = await r.json(), known = CONFIG?.schema_version ?? CONFIG?.schemaVersion;
+    if (known != null && parseInt(next.schema_version) !== parseInt(known)) throw new Error('unknown schema version');
+    D = next; failed = '';
+    try { localStorage.setItem('latest', JSON.stringify(next)); } catch {}
+  } catch (e) {
+    D ??= read('latest');
+    failed = `Could not load new data (${e.message}).`;
+  }
+  // Do not redraw while the user is typing in a card.
+  if (!/INPUT|SELECT/.test(document.activeElement?.tagName)) render();
 }
 
-// ---------- price tick (display only) ----------
 let lastTick = 0;
-const POLL = [
-  ['BTC/USDT', 'Binance', 'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT', j => j.price],
-  ['BTC/USD', 'Coinbase', 'https://api.exchange.coinbase.com/products/BTC-USD/ticker', j => j.price],
-  ['BTC/USD', 'Kraken', 'https://api.kraken.com/0/public/Ticker?pair=XBTUSD', j => j.result.XXBTZUSD.c[0]],
-];
-function showPrice(value, pair, source) {
-  const n = Number(value);
-  if (!(n > 0)) return false;
-  lastTick = Date.now();
-  $('price').textContent = fmt(n);
-  $('price').previousElementSibling.textContent = pair;
-  $('price-note').textContent = `As of ${new Date().toISOString().slice(11, 19)} UTC · ${source}. Display only.`;
-  return true;
+function show(price, pair) {
+  if (!(price > 0)) return;
+  $('tick').textContent = fmt(price);
+  $('pair').textContent = pair + ', display only';
 }
 function socket() {
   try {
     const ws = new WebSocket('wss://data-stream.binance.vision/ws/btcusdt@miniTicker');
-    ws.onmessage = e => { try { showPrice(JSON.parse(e.data).c, 'BTC/USDT', 'Binance'); } catch {} };
+    ws.onmessage = e => { try { show(Number(JSON.parse(e.data).c), 'BTC/USDT'); lastTick = Date.now(); } catch {} };
     ws.onclose = () => setTimeout(socket, 30000);
   } catch {}
 }
+const getJson = async url => (await fetch(url, { signal: AbortSignal.timeout(8000) })).json();
 async function poll() {
-  if (Date.now() - lastTick < 15000) return;
-  for (const [pair, source, url, pick] of POLL) {
+  if (Date.now() - lastTick < 20000) return;
+  try { const j = await getJson('https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT'); if (!j.price) throw 0; show(Number(j.price), 'BTC/USDT'); }
+  catch {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-      if (res.ok && showPrice(pick(await res.json()), pair, source)) return;
-    } catch {}
+      const [p, pair] = await Promise.any([
+        getJson('https://api.exchange.coinbase.com/products/BTC-USD/ticker').then(j => j.price ? [j.price, 'BTC/USD (Coinbase)'] : Promise.reject()),
+        getJson('https://api.kraken.com/0/public/Ticker?pair=XBTUSD').then(j => [Object.values(j.result)[0].c[0], 'BTC/USD (Kraken)'])
+      ]);
+      show(Number(p), pair);
+    } catch { $('tick').textContent = 'unread'; }
   }
-  $('price-note').textContent = `Price unavailable.${lastTick ? ' Last tick ' + when(lastTick) + '.' : ''}`;
 }
 
-render();
-refresh();
-setInterval(refresh, 5 * 60000);
-socket();
+render(); load(); socket(); poll();
+setInterval(load, 3e5);
 setInterval(poll, 15000);
-poll();
+addEventListener('online', load);
+addEventListener('offline', render);
 </script>
 </body>
 </html>
