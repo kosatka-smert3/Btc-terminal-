@@ -284,6 +284,11 @@ export async function run({
   });
   const { layers, ...head } = verdict;
   head.manual_inputs = []; // A-15: manual values live only on the phone
+  // §5.1/§5.3: fewer than 2 read layers is No read at once, even between snapshots.
+  if (head.composite === null) Object.assign(head, {
+    label: 'No read', pendingLabel: null, outsideCount: 0,
+    invalidation: 'No bias to invalidate',
+  });
   if (validation) {
     const existing = parse(log, LOG_HEAD);
     const stats = forwardStats(existing, existing.length + (newLog ? 1 : 0));
