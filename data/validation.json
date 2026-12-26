@@ -1,0 +1,81 @@
+{
+ "generated_at": "2026-12-26T03:58:00.516Z",
+ "config_hash": "7887973931c46857",
+ "badge": "Unvalidated",
+ "signals": {
+  "mvrv": {
+   "votes": false,
+   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "mayer": {
+   "votes": false,
+   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "puell": {
+   "votes": false,
+   "reason": "95% interval not entirely above 0"
+  },
+  "regime": {
+   "votes": false,
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "netliq": {
+   "votes": false,
+   "reason": "history 133 days, needs 730; IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "stablecoins": {
+   "votes": false,
+   "reason": "95% interval not entirely above 0"
+  },
+  "dgs2": {
+   "votes": false,
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "dfii10": {
+   "votes": false,
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "dxy": {
+   "votes": false,
+   "reason": "95% interval not entirely above 0"
+  },
+  "hy_oas": {
+   "votes": false,
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "vix": {
+   "votes": false,
+   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "equity_trend": {
+   "votes": false,
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "funding": {
+   "votes": false,
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "oi_price": {
+   "votes": false,
+   "reason": "history 66 days, needs 730; IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "basis": {
+   "votes": false,
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0"
+  },
+  "fng": {
+   "votes": false,
+   "reason": "95% interval not entirely above 0"
+  }
+ },
+ "composite_gate": {
+  "votes": false,
+  "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0"
+ },
+ "forward": {
+  "days": 2,
+  "matured28": 0,
+  "ic": null,
+  "ci": null
+ }
+}
