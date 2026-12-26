@@ -11,16 +11,20 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CONFIG, scoreSignal, computeVerdict } from './engine.js';
 import { fetchAllSources } from './sources.mjs';
-import { PARAMS, configHash, evidenceBadge } from './backtest.mjs';
+import { PARAMS, HORIZON_SET, configHash, evidenceBadge, forwardLogStats } from './backtest.mjs';
 
 const DAY = 864e5, HOUR = 36e5;
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const WITHHELD = 'withheld (licence)';
-const HORIZONS = [7, 14, 28];
+const NO_READ = 'No read';
+const HORIZONS = PARAMS.horizons;
 const HISTORY_HEAD = ['date', 'composite', 'label', 'coverage', 'badge'];
-const LOG_HEAD = ['date', 'composite', 'label', 'layer_a', 'layer_b', 'layer_c', 'coverage', 'badge',
-  'btc_close', 'manual_inputs', 'ret_7d', 'ret_14d', 'ret_28d',
-  'outside_count']; // hysteresis state: latest.json does not survive a fresh checkout
+const OLD_LOG_HEAD = ['date', 'composite', 'label', 'layer_a', 'layer_b', 'layer_c', 'coverage', 'badge',
+  'btc_close', 'manual_inputs', 'ret_7d', 'ret_14d', 'ret_28d', 'outside_count'];
+// New columns go at the end so existing values never move.
+export const LOG_HEAD = [...OLD_LOG_HEAD, 'ret_1d', 'daily_composite', 'daily_label', 'weekly_composite',
+  'weekly_label', '14d_composite', '14d_label', 'daily_outside_count', 'weekly_outside_count',
+  '14d_outside_count'];
 const ATTRIBUTION = {
   'Coin Metrics': 'Coin Metrics Community data, CC BY-NC',
   CoinGecko: 'Data provided by CoinGecko',
@@ -112,66 +116,62 @@ export function scoreAll(data, nowIso) {
   return signals;
 }
 
-// ---------- validation gate (11.2, R-12) ----------
+// ---------- validation gates (11.2 as amended by A-18, R-12) ----------
 export async function readValidation(dir) {
   const off = why => ({ validation: null, note: `${why}: all signals provisional, verdict Unvalidated` });
   let v;
   try { v = JSON.parse(await readFile(join(dir, 'validation.json'), 'utf8')); }
   catch (e) { return off(e.code === 'ENOENT' ? 'No validation.json' : 'validation.json is unreadable'); }
-  if (!v?.signals || !v.composite_gate) return off('validation.json is incomplete');
-  // A result for a different config says nothing about this one.
+  if (!HORIZON_SET.every(z => v?.[z.key]?.signals && v[z.key].composite_gate))
+    return off('validation.json lacks one or more horizons');
   if (v.config_hash !== configHash()) return off('validation.json is for another config; rerun the backtest');
   return { validation: v, note: null };
 }
-export function applyGate(signals, validation) {
-  if (!validation) return signals;
+// A manual value may vote even where the signal failed the gate (A-15).
+export function applyGate(signals, gates) {
+  if (!gates) return signals;
   return Object.fromEntries(Object.entries(signals).map(([id, s]) => {
     if (!VOTING.includes(id)) return [id, s];
-    const gate = validation.signals[id];
-    if (gate?.votes === true) return [id, { ...s, provisional: false }];
+    const gate = gates[id];
+    if (gate?.votes === true || s.manual) return [id, { ...s, provisional: false }];
     return [id, { ...s, score: null, status: 'context', provisional: false,
       reason: `validation gate: ${gate?.reason ?? 'not evaluated'}` }];
   }));
 }
 
-// ---------- forward-log interval (11.3, 11.4) ----------
-function ranks(a) {
-  const order = a.map((v, i) => [v, i]).sort((x, y) => x[0] - y[0]);
-  const out = new Array(a.length);
-  for (let i = 0, j; i < order.length; i = j) {
-    for (j = i; j < order.length && order[j][0] === order[i][0];) j++;
-    for (let k = i; k < j; k++) out[order[k][1]] = (i + j - 1) / 2;
+// ---------- one horizon's verdict ----------
+function verdictFor(scores, prev, hz, newLog) {
+  const prevLabel = prev?.[hz.label] || null;
+  const count = Number(prev?.[hz.outside] || 0);
+  const call = (prevOutsideCount, snapshot) => computeVerdict({ scores, prevLabel, prevOutsideCount, snapshot });
+  let v;
+  if (newLog) v = call(count, true);
+  else if (!prev || prevLabel === NO_READ) v = call(count, false);
+  else {
+    // Between snapshots. With a count of 0 engine.js cannot switch the label, but it does
+    // apply "No read" and the loss of Strong at once. A horizon with no label yet gets one.
+    v = { ...call(0, true), outsideCount: count, pendingLabel: call(count, false).pendingLabel };
   }
-  return out;
+  // §5.1/§5.3: fewer than 2 read layers is No read at once.
+  if (v.composite === null) v = { ...v, label: NO_READ, pendingLabel: null, outsideCount: 0,
+    invalidation: 'No bias to invalidate' };
+  return v;
 }
-function pearson(pairs) {
-  let x = 0, y = 0, xx = 0, yy = 0, xy = 0;
-  for (const [a, b] of pairs) { x += a; y += b; xx += a * a; yy += b * b; xy += a * b; }
-  const n = pairs.length, den = Math.sqrt((n * xx - x * x) * (n * yy - y * y));
-  return den > 0 ? (n * xy - x * y) / den : NaN;
-}
-export function forwardStats(rows, days) {
-  const done = rows.filter(r => r.composite !== '' && r.ret_28d !== '');
-  const block = PARAMS.gate.horizon, n = done.length;
-  if (days < PARAMS.badge.minLog || n < 2 * block) return { days, matured28: n, ci: null };
-  const rx = ranks(done.map(r => Number(r.composite))), ry = ranks(done.map(r => Number(r.ret_28d)));
-  const pairs = rx.map((v, i) => [v, ry[i]]);
-  let seed = PARAMS.seed;
-  const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-  const out = [];
-  for (let b = 0; b < PARAMS.resamples; b++) {
-    const sample = [];
-    while (sample.length < n) {
-      const s = Math.floor(rand() * (n - block + 1));
-      sample.push(...pairs.slice(s, s + Math.min(block, n - sample.length)));
-    }
-    const r = pearson(sample);
-    if (Number.isFinite(r)) out.push(r);
-  }
-  if (out.length < PARAMS.resamples / 2) return { days, matured28: n, ci: null };
-  out.sort((a, b) => a - b);
-  const q = p => out[Math.min(out.length - 1, Math.floor(p * out.length))];
-  return { days, matured28: n, ci: [q((1 - PARAMS.ci) / 2), q(1 - (1 - PARAMS.ci) / 2)] };
+
+export function horizonVerdicts({ signals, validation, note, logRows, newLog }) {
+  const prev = logRows.at(-1);
+  return Object.fromEntries(HORIZON_SET.map(z => {
+    const gates = validation?.[z.key];
+    const scores = applyGate(signals, gates?.signals);
+    const v = verdictFor(scores, prev, z, newLog);
+    let badge = v.badge;
+    if (gates) badge = evidenceBadge(gates.composite_gate, forwardLogStats(logRows, z, newLog ? 1 : 0));
+    return [z.key, {
+      scores,
+      verdict: { ...v, badge, horizon: z.h, manual_inputs: v.manualInputs,
+        validation_note: note, ...(validation && { validated_at: validation.generated_at }) },
+    }];
+  }));
 }
 
 // ---------- licence-safe output ----------
@@ -188,7 +188,8 @@ export function scrub(x) {
 }
 
 // ---------- CSV (no field contains a comma) ----------
-async function readCsv(path, head) {
+// `older` = an earlier header that is a prefix of `head`; its rows get empty cells once.
+async function readCsv(path, head, older) {
   let text;
   try { text = await readFile(path, 'utf8'); }
   catch (e) {
@@ -197,8 +198,12 @@ async function readCsv(path, head) {
   }
   const lines = text.split(/\r?\n/).filter(Boolean);
   if (!lines.length) return [head.join(',')];
-  if (lines[0] !== head.join(',')) throw new Error(`${path}: unexpected header`);
-  return lines;
+  if (lines[0] === head.join(',')) return lines;
+  if (older && lines[0] === older.join(',')) {
+    const pad = ','.repeat(head.length - older.length);
+    return [head.join(','), ...lines.slice(1).map(l => l + pad)];
+  }
+  throw new Error(`${path}: unexpected header`);
 }
 const parse = (lines, head) => lines.slice(1).map(l => {
   const c = l.split(',');
@@ -228,8 +233,6 @@ export function matureReturns(lines, closes) {
 }
 
 // ---------- funding history ----------
-// The first run after 00:30 UTC records the 8 h that ended at midnight,
-// so it is filed under yesterday (same convention as the backfill).
 async function appendFunding(path, data, today) {
   const s = data.series.funding, v = data.raw?.funding?.at(-1)?.v;
   if (s?.source !== 'Coinalyze' || s.status !== 'ok' || !Number.isFinite(v)) return;
@@ -244,8 +247,9 @@ async function appendFunding(path, data, today) {
 }
 
 // ---------- run ----------
+// `manual` = {signalId: score}. Phone entries never reach the scheduled job; this is for callers.
 export async function run({
-  env = process.env, now = null, dryRun = false, dir = 'data', fetchAll = fetchAllSources,
+  env = process.env, now = null, dryRun = false, dir = 'data', fetchAll = fetchAllSources, manual = {},
 } = {}) {
   const nowMs = now ? Date.parse(now) : Date.now();
   if (!Number.isFinite(nowMs)) throw new Error('invalid --now');
@@ -267,42 +271,36 @@ export async function run({
   };
   let history = await readCsv(paths.history, HISTORY_HEAD);
   const closes = Array.isArray(data.raw?.btc_close) ? data.raw.btc_close : [];
-  let log = matureReturns(await readCsv(paths.log, LOG_HEAD), closes);
+  let log = matureReturns(await readCsv(paths.log, LOG_HEAD, OLD_LOG_HEAD), closes);
 
-  const prev = parse(log, LOG_HEAD).at(-1);
+  const logRows = parse(log, LOG_HEAD);
+  const prev = logRows.at(-1);
   const date = isoDay(nowMs);
   const due = nowMs - Date.parse(date) >= 30 * 6e4;
   const newLog = due && (!prev || prev.date < date);
 
+  const signals = scoreAll(data, nowIso);
+  for (const [id, score] of Object.entries(manual))
+    if (VOTING.includes(id)) signals[id] = { score, status: 'ok', reason: null, manual: true };
+
   const { validation, note } = await readValidation(dir);
-  const signals = applyGate(scoreAll(data, nowIso), validation);
-  const verdict = computeVerdict({
-    scores: signals,
-    prevLabel: prev?.label || null,
-    prevOutsideCount: Number(prev?.outside_count || 0),
-    snapshot: newLog,
-  });
-  const { layers, ...head } = verdict;
-  head.manual_inputs = []; // A-15: manual values live only on the phone
-  // §5.1/§5.3: fewer than 2 read layers is No read at once, even between snapshots.
-  if (head.composite === null) Object.assign(head, {
-    label: 'No read', pendingLabel: null, outsideCount: 0,
-    invalidation: 'No bias to invalidate',
-  });
-  if (validation) {
-    const existing = parse(log, LOG_HEAD);
-    const stats = forwardStats(existing, existing.length + (newLog ? 1 : 0));
-    head.badge = evidenceBadge(validation.composite_gate, stats);
-    head.validated_at = validation.generated_at;
-  } else head.validation_note = note;
+  const by = horizonVerdicts({ signals, validation, note, logRows, newLog });
+  const { layers, ...monthly } = by.monthly.verdict;
 
   if (newLog) {
     const s = data.series.btc_close;
     const close = !s || ['unread', 'stale'].includes(s.status) ? ''
       : s.derivedOnly ? WITHHELD : closes.at(-1)?.v ?? '';
-    log = [...log, [date, verdict.composite, verdict.label,
-      layers.A.score, layers.B.score, layers.C.score, verdict.coverage, head.badge,
-      close, head.manual_inputs.join(';'), '', '', '', verdict.outsideCount].map(cell).join(',')];
+    const row = {
+      date, layer_a: layers.A.score, layer_b: layers.B.score, layer_c: layers.C.score,
+      coverage: monthly.coverage, badge: monthly.badge, btc_close: close,
+      manual_inputs: [...new Set(HORIZON_SET.flatMap(z => by[z.key].verdict.manualInputs))].join(';'),
+    };
+    for (const z of HORIZON_SET) {
+      const v = by[z.key].verdict;
+      Object.assign(row, { [z.composite]: v.composite, [z.label]: v.label, [z.outside]: v.outsideCount });
+    }
+    log = [...log, LOG_HEAD.map(h => cell(row[h])).join(',')];
   }
   if (due && !parse(history, HISTORY_HEAD).some(r => r.date === date)) {
     // Repair from the log row if an earlier run wrote only one of the two files.
@@ -317,21 +315,27 @@ export async function run({
     for (const key of Object.keys(quality))
       if (key.startsWith(name)) quality[key].attribution = text;
 
+  const compositeHistory = z => rows.filter(r => r[z.label]).slice(-90).map(r => ({
+    date: r.date, composite: r[z.composite] === '' ? null : Number(r[z.composite]), label: r[z.label],
+  }));
+
   const latest = {
     schema_version: SCHEMA_VERSION,
     generated_at: now ? nowIso : new Date().toISOString(),
     series: scrub(data.series),
     history: Object.fromEntries(Object.entries(data.history ?? {}).map(([id, a]) =>
       [id, a.filter(r => Date.parse(r.d) >= nowMs - 400 * DAY)])),
-    signals,
+    signals: by.monthly.scores,
+    signals_by_horizon: Object.fromEntries(HORIZON_SET.map(z => [z.key, by[z.key].scores])),
     layers,
-    verdict: head,
+    verdict: monthly,
+    ...Object.fromEntries(HORIZON_SET.filter(z => z.key !== 'monthly')
+      .map(z => [z.verdict, by[z.key].verdict])),
     screens: Object.fromEntries(['crypto', 'bonds', 'fx', 'stocks']
       .map(k => [k, scrub(data.screensRaw?.[k] ?? {})])),
     quality,
-    composite_history: rows.slice(-90).map(r => ({
-      date: r.date, composite: r.composite === '' ? null : Number(r.composite), label: r.label,
-    })),
+    composite_history: compositeHistory(HORIZON_SET.at(-1)),
+    composite_history_by_horizon: Object.fromEntries(HORIZON_SET.map(z => [z.key, compositeHistory(z)])),
     forward_log: {
       rows: rows.length, first_date: rows[0]?.date ?? null, last_date: rows.at(-1)?.date ?? null,
       matured: Object.fromEntries(HORIZONS.map(h => [`${h}d`, count(h)])),
@@ -357,10 +361,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { latest, appended } = await run({ now, dryRun });
     console.log(JSON.stringify({
       generated_at: latest.generated_at, dry_run: dryRun, snapshot: appended,
-      label: latest.verdict.label, composite: latest.verdict.composite,
-      coverage: latest.verdict.coverage, badge: latest.verdict.badge,
       validation: latest.verdict.validation_note ?? 'applied',
-      unread: latest.verdict.unread.map(u => u.id),
+      verdicts: Object.fromEntries(HORIZON_SET.map(z => {
+        const v = latest[z.verdict];
+        return [z.key, { label: v.label, composite: v.composite, coverage: v.coverage, badge: v.badge }];
+      })),
     }, null, 2));
     process.exit(0);
   } catch (e) {
