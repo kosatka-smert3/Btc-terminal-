@@ -376,7 +376,7 @@ function makeAdapters({ get }, env, now) {
 const WITHHELD = 'withheld (licence)';
 const M1_PERMITS = new Set(); // add source ids once M1 permits raw display, e.g. 'coingecko'
 // PLACEHOLDER: freeze the six largest-OI markets at M1 and verify these codes.
-const VENUES = ['BTCUSDT_PERP.A', 'BTCUSD_PERP.A', 'BTCUSDT.6', 'BTCUSD.6', 'BTCUSDT_PERP.3', 'BTCUSD_PERP.3'];
+export const VENUES = ['BTCUSDT_PERP.A', 'BTCUSD_PERP.A', 'BTCUSDT.6', 'BTCUSD.6', 'BTCUSDT_PERP.3', 'BTCUSD_PERP.3'];
 // Minimum rows for a FALLBACK to be accepted (R-05).
 const MIN = { btc_close: 1420, revenue: 365, hashrate: 90, funding: 90, sp500: 200, nasdaq: 200,
   walcl: 169, wdtgal: 169, rrp: 169, dgs2: 21, dfii10: 21 };
