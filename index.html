@@ -129,6 +129,7 @@ tr>:first-child{position:sticky;left:0;background:var(--card)}
     </ul>
   </details>
 </main>
+
 <script type="module">
 import { CONFIG, scoreSignal, computeVerdict } from './engine.js';
 
@@ -435,6 +436,10 @@ function renderVerdict() {
     if (held && fresh.label !== v.label)
       note = `Current inputs read ${fresh.label}. The label changes only at the daily snapshot.`;
   }
+  // Also covers an older latest.json that still carries a held label.
+  if (v && v.composite === null) v = {
+    ...v, label: 'No read', pendingLabel: null, invalidation: 'No bias to invalidate',
+  };
   const old = !data || offline || Date.now() - Date.parse(data.generated_at) > 3 * HOUR;
   $('verdict').classList.toggle('stale-verdict', old);
   $('v-label').textContent = `${v?.label ?? 'No read'}${old && data ? ' (stale)' : ''}`;
