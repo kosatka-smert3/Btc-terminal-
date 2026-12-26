@@ -1,0 +1,47 @@
+# .github/workflows/backtest.yml
+name: backtest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Tests (offline)
+        run: node --test backtest.test.mjs
+
+      - name: Backtest (live download)
+        run: node backtest.mjs
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          COINALYZE_API_KEY: ${{ secrets.COINALYZE_API_KEY }}
+
+      - name: Commit derived results only
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/validation.json data/backtest-report.md data/backtest-report.json
+          if ! git diff --cached --quiet; then
+            git commit -m "data: backtest results"
+            git pull --rebase
+            git push
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backtest-reports
+          path: |
+            data/validation.json
+            data/backtest-report.md
+            data/backtest-report.json
