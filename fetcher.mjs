@@ -164,6 +164,22 @@ export function matureReturns(lines, closes) {
   });
 }
 
+// ---------- funding history ----------
+// The first run after 00:30 UTC records the 8 h that ended at midnight,
+// so it is filed under yesterday (same convention as the backfill).
+async function appendFunding(path, data, today) {
+  const s = data.series.funding, v = data.raw?.funding?.at(-1)?.v;
+  if (s?.source !== 'Coinalyze' || s.status !== 'ok' || !Number.isFinite(v)) return;
+  let rows = [];
+  try { rows = JSON.parse(await readFile(path, 'utf8')); }
+  catch (e) {
+    if (e.code !== 'ENOENT') return console.error('funding_daily.json unreadable; not appended');
+  }
+  const d = isoDay(Date.parse(today) - DAY);
+  if (rows.some(r => r.d === d)) return;
+  await atomicWrite(path, JSON.stringify([...rows, { d, v }]) + '\n');
+}
+
 // ---------- run ----------
 export async function run({
   env = process.env, now = null, dryRun = false, dir = 'data', fetchAll = fetchAllSources,
@@ -250,6 +266,7 @@ export async function run({
 
   if (!dryRun) {
     await mkdir(dir, { recursive: true });
+    if (due) await appendFunding(join(dir, 'funding_daily.json'), data, date);
     await atomicWrite(paths.history, history.join('\n') + '\n');
     await atomicWrite(paths.log, log.join('\n') + '\n');
     await atomicWrite(paths.latest, JSON.stringify(latest));
