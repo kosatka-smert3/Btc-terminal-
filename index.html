@@ -63,6 +63,7 @@ tr>:first-child{position:sticky;left:0;background:var(--card)}
   <h1 id="v-label">No read</h1>
   <div id="v-badges"><span class="badge provisional">Unvalidated</span><span id="v-manual" class="badge manual" hidden>Manual</span></div>
   <div id="v-pending" class="muted" hidden></div>
+  <div id="v-note" class="muted" hidden></div>
   <dl>
     <dt>Composite (-1 to +1)</dt><dd id="v-composite">–</dd>
     <dt>Confidence</dt><dd id="v-confidence">–</dd>
@@ -108,7 +109,7 @@ tr>:first-child{position:sticky;left:0;background:var(--card)}
   </section>
 
   <section><h2>Zones</h2><div class="panel">Top and bottom zones are not built yet. They will never vote.</div></section>
-  <section><h2>Evidence</h2><div id="evidence" class="panel">Backtest not run. The verdict is unvalidated.</div></section>
+  <section><h2>Evidence</h2><div id="evidence" class="panel">No backtest applied; the verdict is unvalidated.</div></section>
   <section><h2>Data quality</h2><div class="panel scroll"><table>
     <thead><tr><th>Source</th><th>Last success</th><th>Age</th><th>Errors 24h</th><th>Fallback</th><th>Notes</th></tr></thead>
     <tbody id="quality"></tbody>
@@ -373,13 +374,16 @@ function card(id, score) {
   head.append(el('strong', c.title),
     el('span', typeof signal?.score === 'number' ? `${signal.score > 0 ? '+' : ''}${signal.score}` : '', 'value'));
   const badges = el('div');
-  const status = isContext(id) ? 'context only'
+  const gated = !isContext(id) && data?.signals?.[id]?.status === 'context';
+  const status = isContext(id) || signal?.status === 'context' ? 'context only'
     : signal?.status !== 'ok' ? (s.some(x => x?.status === 'stale') ? 'stale' : 'unread')
       : s.some(x => x?.status === 'fallback') ? 'fallback' : 'ok';
   badges.append(badge(rec ? 'manual' : status, rec ? 'manual' : status.split(' ')[0]));
   if (isContext(id) && !rec && s.every(x => !x || x.status === 'unread')) badges.append(badge('unread', 'unread'));
-  if (!isContext(id)) badges.append(badge('provisional', 'provisional'));
+  if (!isContext(id) && data?.signals?.[id]?.provisional !== false) badges.append(badge('provisional', 'provisional'));
   node.append(head, badges, el('div', c.why));
+  // A manual value may vote (A-15), but the failed gate stays visible.
+  if (gated && rec) node.append(el('div', data.signals[id].reason, 'muted'));
   c.series.forEach(k => node.append(seriesBlock(k)));
   if (rec) {
     const text = rec.fields ? Object.entries(rec.fields).map(([k, v]) => `${k} ${fmt(v)}`).join(', ')
@@ -445,7 +449,9 @@ function renderVerdict() {
   $('v-agreement').textContent = pct(v?.agreement);
   $('v-generated').textContent = when(data?.generated_at);
   $('v-invalidation').textContent = v?.invalidation ?? 'No bias to invalidate';
-  $('v-badges').firstElementChild.textContent = v?.badge ?? 'Unvalidated';
+  $('v-badges').firstElementChild.textContent = base?.badge ?? 'Unvalidated';
+  $('v-note').textContent = base?.validation_note ?? '';
+  $('v-note').hidden = !base?.validation_note;
   for (const layer of Object.keys(CONFIG.layers)) {
     const s = v?.layers?.[layer]?.score;
     $(`layer-${layer}-score`).textContent = typeof s === 'number' ? `score ${fmt(s)}` : 'unread';
@@ -497,7 +503,9 @@ document.querySelectorAll('[data-screen]').forEach(b => b.addEventListener('clic
 
 function renderPanels() {
   const f = data?.forward_log;
-  $('evidence').textContent = `Backtest not run; the verdict is unvalidated. Forward log: ${f
+  $('evidence').textContent = `${data?.verdict?.validated_at
+    ? `Backtest applied, run ${when(data.verdict.validated_at)}. Badge: ${data.verdict.badge}.`
+    : 'No backtest applied; the verdict is unvalidated.'} Forward log: ${f
     ? `${f.rows} days (${f.first_date ?? '–'} to ${f.last_date ?? '–'}), matured 7d ${f.matured['7d']}, 14d ${f.matured['14d']}, 28d ${f.matured['28d']}. As of ${when(data.generated_at)}, this terminal.`
     : 'no data.'}`;
   $('quality').replaceChildren(...Object.entries(data?.quality ?? {}).map(([name, q]) => {
