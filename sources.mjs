@@ -1,741 +1,429 @@
-// sources.mjs (Node 20 ESM, zero dependencies)
-import { readFile } from 'node:fs/promises';
-import { CONFIG, validateValue } from './engine.js';
+// screens.mjs: Node 20 ESM, zero dependencies (spec v3.2 §3.5, §6-§10; A-10, A-15 to A-18)
+//
+// INPUT ASSUMPTION: the field names inside sources.mjs output were not supplied.
+// Inputs are found by the aliases below in data.series, history, screensRaw and raw.
+// Accepted shapes: [[date,value]], [{date|time|as_of,value|v|close}], {date:value},
+// {points|history|values|observations:[...]}, or one {value,as_of} record.
+// Anything not matched is unread. See latest.screens.diagnostics after the first run.
+import { CONFIG } from './engine.js';
 
-const DAY = 864e5, HOUR = 36e5;
-const iso = t => new Date(t).toISOString();
-const ymd = t => iso(t).slice(0, 10);
-const today = now => Math.floor(now / DAY) * DAY;
-const num = x => (x === null || x === undefined || x === '' || x === '.') ? NaN : Number(x);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const DAY = 864e5, WITHHELD = 'withheld (licence)';
+const RESTRICTED = /yahoo|s&p|nasdaq|cboe|\bice\b|bofa|blockchain\.com|mempool|kraken|coinbase|hyperliquid|bgeometrics/i;
+const fin = x => typeof x === 'number' && Number.isFinite(x);
+const num = x => (x === null || x === '' || typeof x === 'boolean') ? NaN : Number(x);
+const iso = ms => new Date(ms).toISOString().slice(0, 10);
+const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+const sd = a => { const m = mean(a); return Math.sqrt(mean(a.map(x => (x - m) ** 2))); };
+const pct = (a, b) => fin(a) && fin(b) && b !== 0 ? (a / b - 1) * 100 : null;
+const tail = (p, n) => p.slice(-n).map(x => x.v);
+const sma = (p, n, end = p.length) => end >= n ? mean(p.slice(end - n, end).map(x => x.v)) : null;
+const rank = (vals, x) => vals.length ? 100 * vals.filter(v => v <= x).length / vals.length : null;
+const chg = (p, n, fn) => p.length > n ? fn(p.at(-1).v, p.at(-1 - n).v) : null;
+const bp = (a, b) => (a - b) * 100;
 
-// ---------- sources ----------
-const src = (name, page, restricted = false, gap = 250) => ({ name, page, restricted, gap });
-const SRC = {
-  cm: src('Coin Metrics Community', 'https://charts.coinmetrics.io/crypto-data/', false, 700),
-  coinbase: src('Coinbase Exchange', 'https://www.coinbase.com/price/bitcoin', true),
-  kraken: src('Kraken', 'https://www.kraken.com/prices/bitcoin', true, 1100),
-  kfut: src('Kraken Futures', 'https://futures.kraken.com/trade/futures/PF_XBTUSD', true),
-  hyper: src('Hyperliquid', 'https://app.hyperliquid.xyz/trade/BTC', true),
-  mempool: src('mempool.space', 'https://mempool.space/graphs/mining/hashrate-difficulty', true),
-  bchain: src('Blockchain.com', 'https://www.blockchain.com/explorer/charts', true, 1000),
-  bgeo: src('BGeometrics', 'https://bitcoin-data.com', true),
-  coingecko: src('CoinGecko', 'https://www.coingecko.com/en/global-charts', true, 700),
-  paprika: src('CoinPaprika', 'https://coinpaprika.com/coin/btc-bitcoin/'),
-  fng: src('alternative.me', 'https://alternative.me/crypto/fear-and-greed-index/'),
-  coinalyze: src('Coinalyze', 'https://coinalyze.net/bitcoin/', true, 1600),
-  okx: src('OKX', 'https://www.okx.com/trade-swap/btc-usdt-swap'),
-  deribit: src('Deribit', 'https://www.deribit.com/statistics/BTC/volatility-index'),
-  llama: src('DefiLlama', 'https://defillama.com/stablecoins'),
-  fred: src('FRED', 'https://fred.stlouisfed.org', false, 600),
-  treasury: src('US Treasury', 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates'),
-  fiscal: src('FiscalData', 'https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/'),
-  nyfed: src('New York Fed', 'https://www.newyorkfed.org/markets/data-hub'),
-  yahoo: src('Yahoo Finance', 'https://finance.yahoo.com', true, 1000),
-  cboe: src('Cboe', 'https://www.cboe.com/tradable_products/vix/', true),
-  frankfurter: src('Frankfurter', 'https://frankfurter.dev'),
-  binance: src('Binance', 'https://www.binance.com/en/trade/BTC_USDT'),
-  pasted: src('Coinglass (read by hand)', 'https://www.coinglass.com/bitcoin-etf'),
+// ---------- US calendar ----------
+const utc = (y, m, d) => new Date(Date.UTC(y, m, d));
+const nth = (y, m, wd, n) => utc(y, m, 1 + (wd - utc(y, m, 1).getUTCDay() + 7) % 7 + 7 * (n - 1));
+const observed = d => new Date(+d + (d.getUTCDay() === 6 ? -DAY : d.getUTCDay() === 0 ? DAY : 0));
+function goodFriday(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  return new Date(+utc(y, Math.floor(n / 31) - 1, n % 31 + 1) - 2 * DAY);
+}
+function holidays(y) {
+  const ny = utc(y, 0, 1);
+  return new Set([
+    ny.getUTCDay() === 6 ? null : observed(ny), nth(y, 0, 1, 3), nth(y, 1, 1, 3), goodFriday(y),
+    new Date(+nth(y, 5, 1, 1) - 7 * DAY), observed(utc(y, 5, 19)), observed(utc(y, 6, 4)),
+    nth(y, 8, 1, 1), nth(y, 10, 4, 4), observed(utc(y, 11, 25))
+  ].filter(Boolean).map(d => iso(+d)));
+}
+const tradingDay = d => {
+  const t = new Date(d + 'T00:00:00Z'), w = t.getUTCDay();
+  return w !== 0 && w !== 6 && !holidays(t.getUTCFullYear()).has(d);
 };
+const nextBiz = d => { let t = Date.parse(d); do t += DAY; while (!tradingDay(iso(t))); return iso(t); };
 
-// ---------- variables (section 3.2) ----------
-const LAG = { bday: 'bday', fri: 'friday', mon: 'monday', day: 'day', obs: 'none' };
-const PAGE = {
-  dxy: { yahoo: 'DX-Y.NYB' }, vix: { yahoo: '%5EVIX', fred: 'VIXCLS' },
-  vix3m: { yahoo: '%5EVIX3M', fred: 'VXVCLS' }, sp500: { yahoo: '%5EGSPC', fred: 'SP500' },
-  nasdaq: { yahoo: '%5EIXIC', fred: 'NASDAQCOM' }, ndx: { yahoo: '%5ENDX', fred: 'NASDAQ100' },
-  move: { yahoo: '%5EMOVE' }, eurusd: { yahoo: 'EURUSD=X' }, usdjpy: { yahoo: 'JPY=X' },
-  gbpusd: { yahoo: 'GBPUSD=X' }, dtwexbgs: { fred: 'DTWEXBGS' },
-};
-const FRED_ID = {
-  walcl: 'WALCL', wdtgal: 'WDTGAL', rrp: 'RRPONTSYD', effr: 'EFFR', dgs3mo: 'DGS3MO', dgs2: 'DGS2',
-  dgs5: 'DGS5', dgs10: 'DGS10', dgs30: 'DGS30', dfii10: 'DFII10', t10y2y: 'T10Y2Y', t10y3m: 'T10Y3M',
-  t10yie: 'T10YIE', threefytp10: 'THREEFYTP10', hy_oas: 'BAMLH0A0HYM2', ig_oas: 'BAMLC0A0CM',
-};
+// ---------- series parsing ----------
+function point(r, key) {
+  let when = key, v = r, close = false;
+  if (Array.isArray(r)) [when, v] = r;
+  else if (r && typeof r === 'object') {
+    close = r.as_of != null;
+    when = r.as_of ?? r.date ?? r.d ?? r.time ?? r.t ?? r.timestamp ?? key;
+    v = r.value ?? r.v ?? r.close ?? r.c ?? r.PriceUSD ?? r.CapMVRVCur ?? r.HashRate;
+  }
+  v = num(v);
+  if (when == null || !fin(v)) return null;
+  const s = String(when);
+  let ms = /^\d{9,13}$/.test(s) ? Number(s) * (Number(s) < 1e12 ? 1000 : 1) : Date.parse(s);
+  if (!fin(ms)) return null;
+  const stamped = s.includes('T');
+  const d = iso(close && stamped && ms % DAY === 0 ? ms - 1 : ms);
+  return { d, v, t: close && stamped ? ms : Date.parse(d) + DAY };
+}
+function toPoints(x) {
+  if (!x || typeof x !== 'object') return [];
+  if (!Array.isArray(x)) {
+    const inner = x.points ?? x.history ?? x.values ?? x.observations ?? x.rows ?? x.data;
+    if (inner) return toPoints(inner);
+    if (x.value !== undefined) { const p = point(x); return p ? [p] : []; }
+  }
+  const rows = Array.isArray(x) ? x.map(r => point(r)) : Object.entries(x).map(([k, r]) => point(r, k));
+  return [...new Map(rows.filter(Boolean).map(p => [p.d, p])).values()].sort((a, b) => a.d < b.d ? -1 : 1);
+}
 
-const pageUrl = (key, id) => {
-  if (id === 'fred') return `https://fred.stlouisfed.org/series/${PAGE[key]?.fred ?? FRED_ID[key]}`;
-  if (id === 'yahoo') return `https://finance.yahoo.com/quote/${PAGE[key].yahoo}`;
-  return SRC[id].page;
-};
-const RESTRICTED_KEYS = new Set(['hy_oas', 'ig_oas', 'sp500', 'nasdaq', 'ndx', 'vix', 'vix3m']);
+// ---------- links (A-16) ----------
+const L = (text, url) => ({ text, url });
+const fred = id => L(`FRED ${id}`, `https://fred.stlouisfed.org/series/${id}`);
+const yahoo = s => L(`Yahoo Finance ${s}`, `https://finance.yahoo.com/quote/${encodeURIComponent(s)}`);
+const CM = L('Coin Metrics', 'https://charts.coinmetrics.io/crypto-data/');
+const CA = p => L('Coinalyze', `https://coinalyze.net/bitcoin/${p}/`);
+const OKX = L('OKX', 'https://www.okx.com/trade-swap/btc-usdt-swap');
+const DER = L('Deribit', 'https://www.deribit.com/statistics/BTC/volatility-index');
+const LLAMA = L('DefiLlama', 'https://defillama.com/stablecoins');
+const GECKO = L('CoinGecko', 'https://www.coingecko.com/');
+const PAPRIKA = L('CoinPaprika', 'https://coinpaprika.com/');
+const TSY = t => L('US Treasury', `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=${t}`);
+const NYFED = L('New York Fed', 'https://www.newyorkfed.org/markets/reference-rates/effr');
+const CBOE = L('Cboe', 'https://www.cboe.com/tradable_products/vix/');
+const FRANK = L('Frankfurter', 'https://frankfurter.dev/');
 
-// A spec: [key, [primary, ...fallbacks], crossChecks, lag, unit, staleDays, [min, max]]
-// Limits come from engine CONFIG when the engine knows the key; null = unbounded.
-const def = ([key, chain, cross, lag, unit, staleDays = 5, range = [null, null]]) => {
-  const e = CONFIG.series[key];
-  const fin = x => Number.isFinite(x) ? x : null;
-  return {
-    key, unit, primary: chain[0], fallbacks: chain.slice(1), crossChecks: cross,
-    // A-16: only sources named in the spec are linked, so single-source rows have one link.
-    human_url: [...chain, ...cross].map(id => ({ name: SRC[id].name, url: pageUrl(key, id) })),
-    licenceRestricted: RESTRICTED_KEYS.has(key) || chain.some(id => SRC[id].restricted),
-    staleHours: e ? e.stale / HOUR : staleDays * 24,
-    validRange: e ? [fin(e.min), fin(e.max)] : range,
-    lagRule: e?.lag ?? LAG[lag],
-  };
-};
-const Y = [-1, 12], P = [0, null];
+export function attachScreens(latest, data, nowMs) {
+  if (!latest || typeof latest !== 'object') return latest;
+  const now = fin(nowMs) ? nowMs : Date.now(), today = iso(now);
+  const boxes = [data?.series, data?.history, data?.screensRaw, data?.raw].map(b => b || {});
+  const sr = data?.screensRaw || {};
+  const missing = new Set();
 
-export const SOURCES_CONFIG = [
-  ['btc_close', ['cm', 'coinbase'], ['kraken'], 'day', 'USD'],
-  ['btc', ['binance', 'coinbase', 'kraken'], [], 'obs', 'USD'],
-  ['mvrv', ['cm'], ['bgeo'], 'day', 'ratio'],
-  ['hashrate', ['cm', 'mempool', 'bchain'], [], 'day', 'TH/s'],
-  ['revenue', ['cm', 'bchain'], [], 'day', 'USD/day'],
-  ['market', ['coingecko', 'paprika'], [], 'obs', 'USD', 1, P],
-  ['fng', ['fng'], [], 'day', 'index'],
-  ['funding', ['coinalyze', 'okx', 'kfut'], ['hyper', 'deribit'], 'obs', '%/8h'],
-  ['oi', ['coinalyze', 'okx', 'kfut'], [], 'obs', 'USD'],
-  ['liquidations', ['coinalyze'], [], 'obs', 'USD', 1, P],
-  ['long_short', ['coinalyze'], [], 'obs', 'ratio', 1, P],
-  ['basis', ['deribit'], [], 'obs', 'annualised fraction'],
-  ['dvol', ['deribit'], [], 'obs', 'index', 1, P],
-  ['skew', ['deribit'], [], 'obs', 'vol points', 1],
-  ['stablecoins', ['llama'], [], 'day', 'USD'],
-  ['etf_flows', ['pasted'], [], 'bday', 'USD'],
-  ['netflow', ['pasted'], [], 'obs', 'BTC'],
-  ['walcl', ['fred'], [], 'fri', 'USD millions', 10, P],
-  ['wdtgal', ['fred', 'fiscal'], [], 'fri', 'USD millions', 10, P],
-  ['rrp', ['fred', 'nyfed'], [], 'bday', 'USD billions', 10, P],
-  ['effr', ['fred', 'nyfed'], [], 'bday', '%', 5, Y],
-  ['dgs3mo', ['fred', 'treasury'], [], 'bday', '%', 5, Y],
-  ['dgs2', ['fred', 'treasury'], [], 'bday', '%'],
-  ['dgs5', ['fred', 'treasury'], [], 'bday', '%', 5, Y],
-  ['dgs10', ['fred', 'treasury'], [], 'bday', '%', 5, Y],
-  ['dgs30', ['fred', 'treasury'], [], 'bday', '%', 5, Y],
-  ['dfii10', ['fred', 'treasury'], [], 'bday', '%'],
-  ['t10y2y', ['fred', 'treasury'], [], 'bday', '%', 5, [-5, 12]],
-  ['t10y3m', ['fred', 'treasury'], [], 'bday', '%', 5, [-5, 12]],
-  ['t10yie', ['fred', 'treasury'], [], 'bday', '%', 5, [-3, 12]],
-  ['threefytp10', ['fred'], [], 'bday', '%', 10, [-5, 12]],
-  ['hy_oas', ['fred'], [], 'bday', '%'],
-  ['ig_oas', ['fred'], [], 'bday', '%', 5, [0, 25]],
-  ['dxy', ['yahoo'], [], 'day', 'index'],
-  ['dtwexbgs', ['fred'], [], 'mon', 'index'],
-  ['vix', ['yahoo', 'fred', 'cboe'], [], 'day', 'index'],
-  ['vix3m', ['yahoo', 'cboe', 'fred'], [], 'day', 'index'],
-  ['sp500', ['yahoo', 'fred'], [], 'day', 'index'],
-  ['nasdaq', ['yahoo', 'fred'], [], 'day', 'index'],
-  ['ndx', ['yahoo', 'fred'], [], 'day', 'index', 5, P],
-  ['eurusd', ['yahoo', 'frankfurter'], [], 'day', 'rate'],
-  ['usdjpy', ['yahoo', 'frankfurter'], [], 'day', 'rate'],
-  ['gbpusd', ['yahoo', 'frankfurter'], [], 'day', 'rate'],
-  ['move', ['yahoo'], [], 'day', 'index'],
-].map(def);
+  function get(id, o) {
+    const names = [id, ...(o.alias || [])];
+    let pts = [], meta = {};
+    for (const box of boxes) for (const n of names) {
+      const x = box[n];
+      if (x == null) continue;
+      if (typeof x === 'object' && (x.source || x.status)) meta = { ...x, ...meta };
+      const p = toPoints(x), a = p.at(-1), b = pts.at(-1);
+      if (a && (!b || a.d > b.d || (a.d === b.d && p.length > pts.length))) pts = p;
+    }
+    pts = pts.filter(p => o.lag === 'obs' ? p.t - (p.t > now ? DAY : 0) <= now
+      : o.lag === 'biz' ? nextBiz(p.d) <= today : p.d < today && p.t <= now);
+    const last = pts.at(-1), source = meta.source || null;
+    let reason = null, status = meta.status === 'fallback' ? 'fallback' : 'ok';
+    if (meta.status === 'unread') reason = meta.reason || 'source reported unread';
+    else if (!last) reason = 'not supplied by sources.mjs, or not yet usable';
+    else if (o.range && (last.v < o.range[0] || last.v > o.range[1])) reason = 'out of valid range';
+    else if (meta.status === 'stale' || now - Math.min(last.t, now) > (o.stale ?? 5) * DAY) { reason = 'stale'; status = 'stale'; }
+    if (!last) missing.add(id);
+    if (reason && status !== 'stale') status = 'unread';
+    const hide = o.restricted === 'always' || (source ? RESTRICTED.test(source) : !!o.restricted);
+    return { id, pts: reason ? [] : pts, last, source, reason, status, hide, o };
+  }
 
-// ---------- transport ----------
-function makeHttp(quality) {
-  const queue = {};
-  const q = id => quality[SRC[id].name] ??= {
-    last_success: null, errors_24h: 0, latency_ms: null, fallback_used: false, calls: 0, notes: [],
-  };
-  async function once(id, url, opt) {
-    const stat = q(id);
-    // Hard cap, retries included (section 3.3).
-    if (id === 'coinalyze' && stat.calls >= 37) throw new Error('Coinalyze: 37-call run budget used');
-    stat.calls++;
-    const t0 = Date.now();
-    const res = await fetch(url, {
-      ...opt, signal: AbortSignal.timeout(20000),
-      headers: { 'User-Agent': 'btc-terminal/3.2 (personal, non-commercial)', ...opt.headers },
+  function card(s, extra = {}) {
+    const { o, last, reason, hide } = s;
+    return {
+      id: s.id, label: o.label || s.id, unit: o.unit || '',
+      value: reason || hide ? null : last.v,
+      last_value: reason && last && !hide ? last.v : null,
+      display: hide && last ? WITHHELD : null,
+      as_of: last?.d ?? null, source: s.source, status: s.status, reason,
+      why: o.why || '', links: o.links || [],
+      manual: { type: 'number', min: o.range?.[0] ?? null, max: o.range?.[1] ?? null, stale_days: o.stale ?? 5 },
+      ...extra
+    };
+  }
+  const plain = (id, label, value, unit, o = {}) => ({
+    id, label, unit, value: value ?? null, as_of: o.as_of ?? null, source: o.source ?? null,
+    status: value == null ? 'unread' : o.status || 'ok',
+    reason: value == null ? o.reason || 'not supplied by sources.mjs' : null,
+    why: o.why || '', links: o.links || [], manual: o.manual || { type: 'number', stale_days: o.stale ?? 1 }
+  });
+  const context = c => ({ ...c, context_only: true });
+
+  // ---------- core series ----------
+  const price = get('btc', { alias: ['btc_close', 'btcClose', 'price', 'PriceUSD', 'btc_price'], label: 'BTC daily close', unit: 'USD', range: [1e3, 1e6], stale: 1.5, links: [CM, L('Coinbase', 'https://www.coinbase.com/price/bitcoin'), L('Kraken', 'https://www.kraken.com/prices/bitcoin')], why: 'Base for trend and zone checks.' });
+  function corr(p, diff) {
+    const btc = new Map(price.pts.map(x => [x.d, x.v]));
+    const c = p.filter(x => btc.has(x.d)).slice(-61);
+    if (c.length < 61) return null;
+    const a = [], b = [];
+    for (let i = 1; i < c.length; i++) {
+      a.push(Math.log(btc.get(c[i].d) / btc.get(c[i - 1].d)));
+      b.push(diff ? c[i].v - c[i - 1].v : c[i].v / c[i - 1].v - 1);
+    }
+    const ma = mean(a), mb = mean(b), den = sd(a) * sd(b);
+    return den ? mean(a.map((x, i) => (x - ma) * (b[i] - mb))) / den : null;
+  }
+  const oi = get('open_interest', { alias: ['oi', 'openInterest', 'oi_usd'], label: 'Open interest', unit: 'USD', stale: 1, lag: 'obs', links: [CA('open-interest'), OKX], why: 'Shows whether leverage is building or leaving.' });
+  const fundRec = boxes.map(b => b.funding_oiw ?? b.fundingOIW ?? b.funding).find(x => x && !x.venues) || {};
+  const fund = get('funding_oiw', { alias: ['fundingOIW', 'funding'], label: 'Funding, OI-weighted', unit: '% per 8h', range: [-1, 1], stale: 1, lag: 'obs', links: [CA('funding-rate'), OKX, L('Hyperliquid (cross-check)', 'https://app.hyperliquid.xyz/trade/BTC')], why: 'Crowded positioning raises squeeze risk.' });
+  // R-08: funding must declare its unit; fractions are converted to percent.
+  const toPct = (v, unit) => !fin(v) || !unit ? null : /%|percent|pct/i.test(unit) ? v : /fraction|decimal|ratio/i.test(unit) ? v * 100 : null;
+  const fundScale = toPct(1, fundRec.unit);
+  if (!fundScale && !fund.reason) { fund.reason = 'funding unit not declared'; fund.status = 'unread'; }
+  const fundPts = fund.reason ? [] : fund.pts.map(p => ({ ...p, v: p.v * fundScale }));
+  let oiw = fundPts.at(-1)?.v ?? null;
+
+  const out = { crypto: {}, bonds: {}, fx: {}, stocks: {} };
+  const section = (name, fn) => { try { fn(out[name]); } catch (e) { out[name].error = `not built: ${e.message}`; } };
+
+  // ---------- §6 Crypto ----------
+  section('crypto', c => {
+    const coins = sr.top10 ?? sr.markets ?? sr.coins ?? data?.raw?.coingecko_markets;
+    c.top10 = (Array.isArray(coins) ? coins : []).slice(0, 10).map(x => {
+      const cap = num(x.market_cap), vol = num(x.total_volume ?? x.volume_24h);
+      const n = v => fin(num(v)) ? num(v) : null;
+      return {
+        name: String(x.name ?? x.symbol ?? '?'), symbol: String(x.symbol ?? '').toUpperCase(),
+        market_cap: n(cap), volume_24h: n(vol), vol_mcap: cap > 0 && fin(vol) ? vol / cap : null,
+        change_24h: n(x.price_change_percentage_24h_in_currency ?? x.price_change_percentage_24h),
+        change_7d: n(x.price_change_percentage_7d_in_currency ?? x.change_7d)
+      };
     });
-    stat.latency_ms = Date.now() - t0;
-    return res;
-  }
-  async function run(id, url, { as = 'json', ...opt } = {}) {
-    try {
-      let res = await once(id, url, opt);
-      if (res.status === 429) {
-        const h = Number(res.headers.get('retry-after'));
-        let wait = Math.min(Number.isFinite(h) && h > 0 ? h : 60, 90);
-        if (id === 'coinalyze') wait = Math.max(wait, 60);
-        await sleep(wait * 1000);
-        res = await once(id, url, opt);
-      }
-      // Never put the URL in an error: it can contain a key (R-02).
-      if (!res.ok) throw new Error(`${SRC[id].name}: HTTP ${res.status}`);
-      const body = as === 'text' ? await res.text() : await res.json();
-      q(id).last_success = iso(Date.now());
-      return body;
-    } catch (e) {
-      q(id).errors_24h++; // this run only; merge with earlier runs when persisting
-      const msg = e.message?.startsWith(SRC[id].name.split(' ')[0])
-        ? e.message : `${SRC[id].name}: ${e.name === 'TimeoutError' ? 'timeout' : 'network or parse error'}`;
-      if (!q(id).notes.includes(msg)) q(id).notes.push(msg);
-      throw new Error(msg);
-    }
-  }
-  // One request at a time per provider, with its pacing gap.
-  const get = (id, url, opt) => {
-    const p = (queue[id] ?? Promise.resolve()).then(() => run(id, url, opt));
-    queue[id] = p.catch(() => {}).then(() => sleep(SRC[id].gap));
-    return p;
-  };
-  return { get, stat: q };
-}
+    c.top10_status = c.top10.length ? 'ok' : 'unread';
+    c.attribution = 'Market data: CoinGecko (fallback CoinPaprika)';
+    c.links = [GECKO, PAPRIKA, L('Coinglass funding', 'https://www.coinglass.com/FundingRate'), L('Coinglass liquidations', 'https://www.coinglass.com/LiquidationData')];
+    const g = sr.global?.data ?? sr.global ?? {};
+    c.global = [
+      plain('total_mcap', 'Total market cap', g.total_market_cap?.usd ?? g.market_cap_usd, 'USD', { links: [GECKO, PAPRIKA] }),
+      plain('btc_dominance', 'BTC dominance', g.market_cap_percentage?.btc ?? g.bitcoin_dominance_percentage, '%', { links: [GECKO, PAPRIKA] })
+    ];
 
-// ---------- adapters: each returns [{d, t, v}], oldest first ----------
-// bar: as_of is the close (R-06). obs: a dated observation.
-const bar = (dayMs, v) => ({ d: ymd(dayMs), t: dayMs + DAY, v });
-const obs = (date, v) => ({ d: date.slice(0, 10), t: Date.parse(date.slice(0, 10)), v });
-const tidy = rows => {
-  const m = new Map(rows.filter(r => Number.isFinite(r.v) && Number.isFinite(r.t)).map(r => [r.d, r]));
-  const out = [...m.values()].sort((a, b) => a.t - b.t);
-  if (!out.length) throw new Error('empty response');
-  return out;
-};
+    const raw = sr.funding?.venues ?? sr.venues ?? [];
+    const venues = (Array.isArray(raw) ? raw : []).map(v => {
+      const rate = toPct(num(v.rate ?? v.funding), v.unit);
+      return {
+        venue: String(v.venue ?? v.name ?? '?'), rate, predicted: toPct(num(v.predicted), v.unit),
+        annualised: rate == null ? null : rate * 3 * 365,
+        oi_usd: fin(num(v.oi_usd)) ? num(v.oi_usd) : null, as_of: v.as_of ?? null,
+        status: rate == null ? 'unread' : v.status || 'ok',
+        display: RESTRICTED.test(v.venue ?? v.name ?? '') ? WITHHELD : null
+      };
+    });
+    const w = venues.filter(v => v.rate != null && v.oi_usd > 0 && !v.display && v.status === 'ok' && now - Date.parse(v.as_of) <= DAY);
+    if (oiw == null && w.length) oiw = w.reduce((s, v) => s + v.rate * v.oi_usd, 0) / w.reduce((s, v) => s + v.oi_usd, 0);
+    c.venues = venues.map(v => v.display ? { ...v, rate: null, predicted: null, annualised: null, oi_usd: null } : v);
+    const f90 = tail(fundPts, 90);
+    c.funding = plain('funding_oiw', 'Funding, OI-weighted', fund.hide ? null : oiw, '% per 8h', {
+      as_of: fund.last?.d ?? w[0]?.as_of, source: fund.source, links: fund.o.links, why: fund.o.why,
+      reason: fund.hide ? WITHHELD : fund.reason, manual: { type: 'number', min: -1, max: 1, stale_days: 1 }
+    });
+    c.funding.annualised = c.funding.value == null ? null : c.funding.value * 3 * 365;
+    c.funding.z90 = f90.length === 90 && sd(f90) ? (f90.at(-1) - mean(f90)) / sd(f90) : null;
 
-function makeAdapters({ get }, env, now) {
-  const memo = new Map();
-  const once = (k, f) => memo.get(k) ?? memo.set(k, f()).get(k);
+    c.open_interest = card(oi, { change_24h: chg(oi.pts, 1, pct), change_7d: chg(oi.pts, 7, pct) });
 
-  const cm = metric => once(`cm:${metric}`, async () => {
-    let url = 'https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc' +
-      `&metrics=${metric}&frequency=1d&page_size=10000&start_time=2010-07-01&paging_from=start`;
-    const rows = [];
-    for (let page = 0; url && page < 10; page++) {
-      const j = await get('cm', url);
-      rows.push(...j.data.map(x => bar(Date.parse(x.time.slice(0, 10)), num(x[metric]))));
-      url = j.next_page_url;
-    }
-    return tidy(rows);
-  });
-  const join = (lists, fn) => {
-    const maps = lists.slice(1).map(l => new Map(l.map(r => [r.d, r.v])));
-    return tidy(lists[0].filter(r => maps.every(m => m.has(r.d)))
-      .map(r => ({ ...r, v: fn(r.v, ...maps.map(m => m.get(r.d))) })));
-  };
-  const cmRevenue = async () => {
-    const iss = await cm('IssTotUSD');
-    try { return join([iss, await cm('FeeTotUSD')], (a, b) => a + b); }
-    catch {
-      try {
-        return join([iss, await cm('FeeTotNtv'), await cm('PriceUSD')], (a, f, p) => a + f * p);
-      } catch (e) { throw new Error(`Coin Metrics fees unavailable (${e.message})`); }
-    }
-  };
-
-  const coinbase = () => once('coinbase', async () => {
-    const rows = [];
-    for (let k = 0; k < 7; k++) {
-      const end = today(now) - k * 300 * DAY;
-      const j = await get('coinbase', 'https://api.exchange.coinbase.com/products/BTC-USD/candles' +
-        `?granularity=86400&start=${iso(end - 300 * DAY)}&end=${iso(end - DAY)}`);
-      rows.push(...j.map(c => bar(c[0] * 1000, num(c[4]))));
-    }
-    return tidy(rows.filter(r => r.t <= today(now)));
-  });
-  const kraken = () => once('kraken', async () => {
-    const j = await get('kraken', 'https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1440');
-    if (j.error?.length) throw new Error('Kraken: API error');
-    const k = Object.keys(j.result).find(x => x !== 'last');
-    return tidy(j.result[k].slice(0, -1).map(c => bar(c[0] * 1000, num(c[4]))));
-  });
-
-  const fred = async key => {
-    if (!env.FRED_API_KEY) throw new Error('FRED: no API key');
-    const id = PAGE[key]?.fred ?? FRED_ID[key];
-    const j = await get('fred', 'https://api.stlouisfed.org/fred/series/observations' +
-      `?series_id=${id}&api_key=${env.FRED_API_KEY}&file_type=json&observation_start=2010-01-01`);
-    const isBar = key in PAGE && key !== 'dtwexbgs';
-    return tidy(j.observations.map(o => isBar ? bar(Date.parse(o.date), num(o.value)) : obs(o.date, num(o.value))));
-  };
-
-  const yahoo = async key => {
-    const j = await get('yahoo', 'https://query1.finance.yahoo.com/v8/finance/chart/' +
-      `${PAGE[key].yahoo}?range=5y&interval=1d`);
-    const r = j.chart.result[0], off = r.meta.gmtoffset ?? 0;
-    const close = r.indicators.quote[0].close;
-    const running = today(now + off * 1000);
-    return tidy(r.timestamp.map((ts, i) => bar(today((ts + off) * 1000), num(close[i])))
-      .filter(x => Date.parse(x.d) < running));
-  };
-
-  const cboe = async key => {
-    const file = key === 'vix3m' ? 'VIX3M' : 'VIX';
-    const text = await get('cboe',
-      `https://cdn.cboe.com/api/global/us_indices/daily_prices/${file}_History.csv`, { as: 'text' });
-    return tidy(text.trim().split('\n').slice(1).map(line => {
-      const c = line.split(',');
-      const [m, d, y] = c[0].split('/').map(Number);
-      return bar(Date.UTC(y, m - 1, d), num(c[4]));
-    }));
-  };
-
-  // 90-day chunks: long Frankfurter ranges can come back down-sampled.
-  const frankfurter = async key => {
-    const [from, to] = [key.slice(0, 3).toUpperCase(), key.slice(3).toUpperCase()];
-    const rows = [];
-    for (let k = 6; k >= 0; k--) {
-      const end = now - k * 90 * DAY;
-      const j = await get('frankfurter',
-        `https://api.frankfurter.dev/v1/${ymd(end - 89 * DAY)}..${ymd(end)}?from=${from}&to=${to}`);
-      rows.push(...Object.entries(j.rates).map(([d, x]) => bar(Date.parse(d), num(x[to]))));
-    }
-    return tidy(rows);
-  };
-
-  const chart = name => get('bchain',
-    `https://api.blockchain.info/charts/${name}?timespan=all&format=json&sampled=false`);
-  const bchain = async key => tidy((await chart(key === 'revenue' ? 'miners-revenue' : 'hash-rate'))
-    .values.map(p => bar(today(p.x * 1000), num(p.y)))); // revenue already includes fees
-
-  const mempool = async () => {
-    const j = await get('mempool', 'https://mempool.space/api/v1/mining/hashrate/3y');
-    return tidy(j.hashrates.map(h => bar(today(h.timestamp * 1000), num(h.avgHashrate) / 1e12)));
-  };
-
-  const xml = (kind, year) => once(`xml:${kind}:${year}`, () => get('treasury',
-    'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml' +
-    `?data=${kind}&field_tdr_date_value=${year}`, { as: 'text' }));
-  const curve = async (kind, field) => {
-    const y = new Date(now).getUTCFullYear(), rows = [];
-    for (let year = y - 4; year <= y; year++) {
-      const text = await xml(kind, year);
-      for (const entry of text.split('<entry>').slice(1)) {
-        const d = entry.match(/<d:NEW_DATE[^>]*>([^<]+)</)?.[1];
-        const v = entry.match(new RegExp(`<d:${field}(?:\\s[^>]*)?>([^<]+)<`))?.[1];
-        if (d) rows.push(obs(d, num(v)));
-      }
-    }
-    return tidy(rows);
-  };
-  const NOM = 'daily_treasury_yield_curve', REAL = 'daily_treasury_real_yield_curve';
-  const nom = f => curve(NOM, f);
-  // Promise.all attaches a handler to both, so one failure leaves no unhandled rejection.
-  const spread = async (a, b) => join(await Promise.all([a, b]), (x, z) => Math.round((x - z) * 1e4) / 1e4);
-  const TSY = {
-    dgs3mo: () => nom('BC_3MONTH'), dgs2: () => nom('BC_2YEAR'), dgs5: () => nom('BC_5YEAR'),
-    dgs10: () => nom('BC_10YEAR'), dgs30: () => nom('BC_30YEAR'),
-    dfii10: () => curve(REAL, 'TC_10YEAR'),
-    t10y2y: () => spread(nom('BC_10YEAR'), nom('BC_2YEAR')),
-    t10y3m: () => spread(nom('BC_10YEAR'), nom('BC_3MONTH')),
-    t10yie: () => spread(nom('BC_10YEAR'), curve(REAL, 'TC_10YEAR')),
-  };
-
-  const fiscal = async () => {
-    const filter = encodeURIComponent('account_type:eq:Treasury General Account (TGA) Closing Balance');
-    const j = await get('fiscal', 'https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/' +
-      `accounting/dts/operating_cash_balance?filter=${filter}&sort=-record_date&page%5Bsize%5D=2000`);
-    // open_today_bal holds the closing balance on this row (section 3.2.1).
-    return tidy(j.data.map(x => obs(x.record_date, num(x.open_today_bal)))
-      .filter(r => new Date(r.t).getUTCDay() === 3));
-  };
-
-  const nyfed = async key => {
-    const range = `startDate=${ymd(now - 1500 * DAY)}&endDate=${ymd(now)}`;
-    const base = 'https://markets.newyorkfed.org/api';
-    if (key === 'effr') {
-      const j = await get('nyfed', `${base}/rates/unsecured/effr/search.json?${range}`);
-      return tidy(j.refRates.map(x => obs(x.effectiveDate, num(x.percentRate))));
-    }
-    const j = await get('nyfed', `${base}/rp/reverserepo/propositions/search.json?${range}`);
-    const total = new Map(); // dollars assumed; confirm the unit (M1)
-    for (const op of j.repo.operations)
-      total.set(op.operationDate, (total.get(op.operationDate) ?? 0) + num(op.totalAmtAccepted) / 1e9);
-    return tidy([...total].map(([d, v]) => obs(d, v)));
-  };
-
-  const llama = async () => {
-    const j = await get('llama', 'https://stablecoins.llama.fi/stablecoincharts/all');
-    return tidy(j.map(x => bar(today(x.date * 1000), num(x.totalCirculatingUSD?.peggedUSD)))
-      .filter(r => r.t <= today(now)));
-  };
-  const fng = async () => {
-    const j = await get('fng', 'https://api.alternative.me/fng/?limit=400');
-    return tidy(j.data.map(x => bar(today(x.timestamp * 1000), num(x.value))));
-  };
-
-  // CHAINS[key][sourceId]() -> rows. Order comes from SOURCES_CONFIG only.
-  const CHAINS = {
-    btc_close: { cm: () => cm('PriceUSD'), coinbase },
-    mvrv: { cm: () => cm('CapMVRVCur') },
-    hashrate: { cm: () => cm('HashRate'), mempool, bchain: () => bchain('hashrate') },
-    revenue: { cm: cmRevenue, bchain: () => bchain('revenue') },
-    stablecoins: { llama },
-    fng: { fng },
-    wdtgal: { fiscal },
-    rrp: { nyfed: () => nyfed('rrp') },
-    effr: { nyfed: () => nyfed('effr') },
-  };
-  for (const key of Object.keys(FRED_ID)) (CHAINS[key] ??= {}).fred = () => fred(key);
-  for (const key of Object.keys(TSY)) CHAINS[key].treasury = TSY[key];
-  for (const [key, page] of Object.entries(PAGE)) {
-    const c = CHAINS[key] ??= {};
-    if (page.yahoo) c.yahoo = () => yahoo(key);
-    if (page.fred) c.fred = () => fred(key);
-  }
-  for (const key of ['vix', 'vix3m']) CHAINS[key].cboe = () => cboe(key);
-  for (const key of ['eurusd', 'usdjpy', 'gbpusd']) CHAINS[key].frankfurter = () => frankfurter(key);
-
-  return { CHAINS, kraken, cm };
-}
-
-// ---------- derivatives, market, resolve ----------
-const WITHHELD = 'withheld (licence)';
-const M1_PERMITS = new Set(); // add source ids once M1 permits raw display, e.g. 'coingecko'
-// PLACEHOLDER: freeze the six largest-OI markets at M1 and verify these codes.
-export const VENUES = ['BTCUSDT_PERP.A', 'BTCUSD_PERP.A', 'BTCUSDT.6', 'BTCUSD.6', 'BTCUSDT_PERP.3', 'BTCUSD_PERP.3'];
-// Minimum rows for a FALLBACK to be accepted (R-05).
-const MIN = { btc_close: 1420, revenue: 365, hashrate: 90, funding: 90, sp500: 200, nasdaq: 200,
-  walcl: 169, wdtgal: 169, rrp: 169, dgs2: 21, dfii10: 21 };
-// Publication lag stays in engine.js (R-03): probe it through a series with the same lag.
-const PROXY = { none: ['funding', 0], day: ['hashrate', 1], bday: ['dgs2', 1],
-  friday: ['netliq', 5e6], monday: ['dtwexbgs', 1] };
-const HISTORY_KEYS = ['btc_close', 'mvrv', 'hashrate', 'revenue', 'walcl', 'wdtgal', 'rrp', 'stablecoins',
-  'dgs2', 'dfii10', 'dxy', 'hy_oas', 'vix', 'vix3m', 'sp500', 'nasdaq', 'funding', 'oi', 'basis', 'fng'];
-
-const point = (t, v, extra) => ({ d: ymd(t), t, v, extra });
-const ms = x => x > 1e12 ? x : x * 1000;
-const daily = points => [...new Map(points.map(p => [p.d, p])).values()];
-const sum = a => a.reduce((x, y) => x + y, 0);
-const must = (v, what) => { if (!Number.isFinite(v)) throw new Error(`${what}: no value`); return v; };
-
-function extraAdapters(get, env, now, base) {
-  const { CHAINS } = base;
-  const add = (key, id, fn) => { (CHAINS[key] ??= {})[id] = fn; };
-  let fundingFile, cz;
-
-  // Coinalyze: 6 venues x 6 endpoints + market list = 37 quota units, 7 HTTP requests.
-  const coinalyze = () => cz ??= (async () => {
-    if (!env.COINALYZE_API_KEY) throw new Error('Coinalyze: no API key');
-    const call = (path, params = {}) => get('coinalyze',
-      `https://api.coinalyze.net/v1/${path}?${new URLSearchParams(params)}`,
-      { headers: { api_key: env.COINALYZE_API_KEY } });
-    const markets = await call('future-markets').catch(() => []);
-    const listed = new Set(markets.map(m => m.symbol));
-    const venues = VENUES.filter(s => listed.has(s));
-    const symbols = (venues.length ? venues : VENUES).join(',');
-    const sec = Math.floor(now / 1000);
-    const hist = { symbols, interval: '1hour', from: sec - 48 * 3600, to: sec };
-    const [fr, pred, oi, oih, liq, ls] = (await Promise.allSettled([
-      call('funding-rate', { symbols }),
-      call('predicted-funding-rate', { symbols }),
-      call('open-interest', { symbols, convert_to_usd: true }),
-      call('open-interest-history', { ...hist, convert_to_usd: true }),
-      call('liquidation-history', { ...hist, from: sec - 24 * 3600, convert_to_usd: true }),
-      call('long-short-ratio-history', hist),
-    ])).map(r => r.status === 'fulfilled' ? r.value : []);
-    return { fr, pred, oi, oih, liq, ls };
-  })();
-
-  // Venues that have both funding and OI, so both use one set.
-  const both = ({ fr, oi }) => {
-    const o = new Map(oi.map(x => [x.symbol, x]));
-    const set = fr.filter(f => o.get(f.symbol)?.value > 0 && Number.isFinite(f.value))
-      .map(f => ({ s: f.symbol, f: f.value, oi: o.get(f.symbol).value,
-        t: Math.min(ms(f.update), ms(o.get(f.symbol).update)) }));
-    if (!set.length) throw new Error('Coinalyze: no venue with funding and open interest');
-    return set;
-  };
-  const weighted = (rows, set) => {
-    const w = new Map(set.map(x => [x.s, x.oi]));
-    const use = rows.filter(r => w.has(r.symbol) && Number.isFinite(r.value));
-    return use.length ? sum(use.map(r => r.value * w.get(r.symbol))) / sum(use.map(r => w.get(r.symbol))) : null;
-  };
-
-  add('funding', 'coinalyze', async () => {
-    const d = await coinalyze(), set = both(d);
-    // Backfilled OI-weighted daily history [{d, v}], %/8h. Without 90 days the signal is unread.
-    fundingFile ??= readFile('data/funding_daily.json', 'utf8').then(JSON.parse).catch(() => []);
-    const past = (await fundingFile).filter(r => r.d < ymd(now)).map(r => ({ d: r.d, t: Date.parse(r.d), v: r.v }));
-    const v = sum(set.map(x => x.f * x.oi)) / sum(set.map(x => x.oi));
-    return [...past, point(Math.min(...set.map(x => x.t)), v, { predicted: weighted(d.pred, set) })];
-  });
-  add('oi', 'coinalyze', async () => {
-    const d = await coinalyze(), set = both(d), want = new Set(set.map(x => x.s));
-    const slots = new Map();
-    for (const h of d.oih) if (want.has(h.symbol)) for (const p of h.history) {
-      const t = (p.t + 3600) * 1000;
-      if (t < now) slots.set(t, [...(slots.get(t) ?? []), p.c]);
-    }
-    const rows = [...slots].filter(([, a]) => a.length === want.size) // same venues at every point
-      .sort((a, b) => a[0] - b[0]).map(([t, a]) => point(t, sum(a)));
-    return [...rows, point(Math.min(...set.map(x => x.t)), sum(set.map(x => x.oi)))];
-  });
-  add('liquidations', 'coinalyze', async () => {
-    const all = (await coinalyze()).liq.flatMap(x => x.history);
-    if (!all.length) throw new Error('Coinalyze: no liquidation data');
-    const long = sum(all.map(p => p.l)), short = sum(all.map(p => p.s));
-    return [point(now, long + short, { long, short })];
-  });
-  add('long_short', 'coinalyze', async () => {
-    const last = (await coinalyze()).ls.map(x => x.history.at(-1)).filter(Boolean);
-    if (!last.length) throw new Error('Coinalyze: no long/short data');
-    return [point(now, sum(last.map(p => p.r)) / last.length)];
-  });
-
-  // OKX (fraction per 8 h -> percent)
-  const OKX = 'https://www.okx.com/api/v5/public';
-  add('funding', 'okx', async () => {
-    const rows = [];
-    let after = '';
-    for (let k = 0; k < 3; k++) {
-      const j = await get('okx', `${OKX}/funding-rate-history?instId=BTC-USDT-SWAP&limit=100${after}`);
-      if (!j.data?.length) break;
-      rows.push(...j.data.map(x => point(Number(x.fundingTime), num(x.fundingRate) * 100)));
-      after = `&after=${j.data.at(-1).fundingTime}`;
-    }
-    return daily(tidyPoints(rows));
-  });
-  add('oi', 'okx', async () => {
-    const x = (await get('okx', `${OKX}/open-interest?instType=SWAP&instId=BTC-USDT-SWAP`)).data[0];
-    return [point(Number(x.ts), must(num(x.oiUsd), 'OKX'))];
-  });
-
-  // Kraken Futures: hourly relative rate, timestamp = period start; sum 8 hours.
-  const KF = 'https://futures.kraken.com/derivatives/api/v3';
-  add('funding', 'kfut', async () => {
-    const j = await get('kfut', `${KF}/historical-funding-rates?symbol=PF_XBTUSD`);
-    const r = j.rates.slice(-24 * 120);
-    return daily(r.slice(7).map((x, i) => point(Date.parse(x.timestamp) + HOUR,
-      sum(r.slice(i, i + 8).map(y => y.relativeFundingRate)) * 100)));
-  });
-  add('oi', 'kfut', async () => {
-    const x = (await get('kfut', `${KF}/tickers`)).tickers.find(t => t.symbol === 'PF_XBTUSD');
-    return [point(now, must(x?.openInterest * x?.markPrice, 'Kraken Futures'))];
-  });
-
-  // Intraday price, closed 15-minute bars
-  add('btc', 'binance', async () => {
-    const j = await get('binance', 'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=200');
-    return tidyPoints(j.map(k => point(k[6] + 1, num(k[4]))).filter(p => p.t <= now));
-  });
-  add('btc', 'coinbase', async () => {
-    const j = await get('coinbase', 'https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=900');
-    return tidyPoints(j.map(c => point((c[0] + 900) * 1000, num(c[4]))).filter(p => p.t <= now));
-  });
-  add('btc', 'kraken', async () => {
-    const j = await get('kraken', 'https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=15');
-    const k = Object.keys(j.result).find(x => x !== 'last');
-    return tidyPoints(j.result[k].map(c => point((c[0] + 900) * 1000, num(c[4]))).filter(p => p.t <= now));
-  });
-
-  // Deribit
-  const DB = 'https://www.deribit.com/api/v2/public';
-  add('basis', 'deribit', async () => {
-    const list = (await get('deribit', `${DB}/get_instruments?currency=BTC&kind=future&expired=false`)).result;
-    const q = list.filter(i => !i.instrument_name.includes('PERPETUAL') &&
-      [2, 5, 8, 11].includes(new Date(i.expiration_timestamp).getUTCMonth()) &&
-      i.expiration_timestamp - now >= 30 * DAY)
-      .sort((a, b) => a.expiration_timestamp - b.expiration_timestamp)[0];
-    if (!q) throw new Error('Deribit: no quarterly with 30+ days');
-    const x = (await get('deribit', `${DB}/ticker?instrument_name=${q.instrument_name}`)).result;
-    const days = (q.expiration_timestamp - now) / DAY;
-    const input = { future: x.mark_price, index: x.index_price, days };
-    return [point(x.timestamp, (input.future / input.index - 1) * 365 / days, input)];
-  });
-  add('dvol', 'deribit', async () => {
-    const j = await get('deribit', `${DB}/get_volatility_index_data?currency=BTC&resolution=3600` +
-      `&start_timestamp=${now - DAY}&end_timestamp=${now}`);
-    const c = j.result.data.at(-1);
-    return [point(Math.min(c[0] + HOUR, now), c[4])];
-  });
-  add('skew', 'deribit', async () => { throw new Error('skew: not built yet'); });
-
-  // Market data: CoinGecko (2 calls), then CoinPaprika
-  add('market', 'coingecko', async () => {
-    if (!env.COINGECKO_API_KEY) throw new Error('CoinGecko: no API key');
-    const opt = { headers: { 'x-cg-demo-api-key': env.COINGECKO_API_KEY } };
-    const api = 'https://api.coingecko.com/api/v3';
-    const top = await get('coingecko', `${api}/coins/markets?vs_currency=usd&order=market_cap_desc` +
-      '&per_page=10&price_change_percentage=24h,7d', opt);
-    const g = (await get('coingecko', `${api}/global`, opt)).data;
-    const open = M1_PERMITS.has('coingecko'), show = v => open ? v : WITHHELD;
-    return [point(now, must(g.total_market_cap?.usd, 'CoinGecko'), {
-      derivedOnly: !open,
-      btc_dominance: show(g.market_cap_percentage?.btc),
-      top10: top.map(c => ({
-        symbol: c.symbol, market_cap: show(c.market_cap), volume_24h: show(c.total_volume),
-        volume_to_market_cap: c.total_volume / c.market_cap,
-        change_24h_pct: c.price_change_percentage_24h_in_currency,
-        change_7d_pct: c.price_change_percentage_7d_in_currency,
-      })),
-    })];
-  });
-  add('market', 'paprika', async () => {
-    const api = 'https://api.coinpaprika.com/v1';
-    const g = await get('paprika', `${api}/global`);
-    const b = (await get('paprika', `${api}/tickers/btc-bitcoin`)).quotes.USD;
-    return [point(now, must(g.market_cap_usd, 'CoinPaprika'), {
-      btc_dominance: g.bitcoin_dominance_percentage, total_volume_24h: g.volume_24h_usd,
-      btc_market_cap: b.market_cap, btc_volume_24h: b.volume_24h,
-    })];
-  });
-}
-function tidyPoints(rows) {
-  const out = rows.filter(r => Number.isFinite(r.v) && Number.isFinite(r.t)).sort((a, b) => a.t - b.t);
-  if (!out.length) throw new Error('empty response');
-  return out;
-}
-
-// ---------- resolve ----------
-function published(lag, t, now) {
-  const [id, v] = PROXY[lag];
-  return t <= now && !validateValue(id, v, iso(t), iso(now)).reason?.includes('not yet');
-}
-function problemWith(spec, row, now) {
-  if (CONFIG.series[spec.key]) return validateValue(spec.key, row.v, iso(row.t), iso(now)).reason;
-  const [lo, hi] = spec.validRange;
-  if (!Number.isFinite(row.v) || (lo !== null && row.v < lo) || (hi !== null && row.v > hi))
-    return `${spec.key}: ${row.v} out of range`;
-  return now - row.t > spec.staleHours * HOUR ? `${spec.key}: stale, last as of ${iso(row.t)}` : null;
-}
-async function resolve(spec, CHAINS, now) {
-  const errors = [];
-  let stale;
-  for (const [i, id] of [spec.primary, ...spec.fallbacks].entries()) {
-    try {
-      const fn = CHAINS[spec.key]?.[id];
-      if (!fn) throw new Error(id === 'pasted' ? 'pasted on the phone only' : `${SRC[id].name}: no adapter`);
-      const rows = (await fn()).filter(r => published(spec.lagRule, r.t, now));
-      const last = rows.at(-1);
-      if (!last) throw new Error(`${SRC[id].name}: nothing published yet`);
-      const problem = problemWith(spec, last, now);
-      if (problem) {
-        if (problem.includes('stale')) stale ??= { id, rows, last };
-        throw new Error(problem);
-      }
-      if (i && rows.length < (MIN[spec.key] ?? 1)) throw new Error(`${SRC[id].name}: history shorter than window`);
-      return { id, rows, last, status: i ? 'fallback' : 'ok', errors };
-    } catch (e) { errors.push(String(e.message)); }
-  }
-  return { ...stale, status: stale ? 'stale' : 'unread', errors };
-}
-
-// ---------- derived values ----------
-const rank = (v, a) => 100 * (a.filter(x => x < v).length + a.filter(x => x === v).length / 2) / a.length;
-function derive(rows, unit) {
-  const a = rows.slice(-252).map(r => r.v), v = a.at(-1);
-  if (a.length < 21) return {};
-  const mean = sum(a) / a.length, sd = Math.sqrt(sum(a.map(x => (x - mean) ** 2)) / a.length);
-  const then = a.at(-21);
-  return {
-    change: unit.startsWith('%') ? v - then : then ? v / then - 1 : null,
-    percentile: rank(v, a), zscore: sd ? (v - mean) / sd : 0,
-    flag: v > then ? 'up' : v < then ? 'down' : 'flat',
-  };
-}
-function historyOf(rows, restricted, now) {
-  const days = daily(rows), from = now - 400 * DAY;
-  return days.flatMap((r, i) => Date.parse(r.d) < from ? [] : [{
-    d: r.d,
-    // restricted: v is the trailing 252-observation percentile, not the level
-    v: restricted ? rank(r.v, days.slice(Math.max(0, i - 251), i + 1).map(x => x.v)) : r.v,
-  }]);
-}
-
-// ---------- cross-checks (differences only, never levels) ----------
-async function crossCheck(base, get, series, raw, now) {
-  const log = [];
-  const compare = async (key, id, mine, theirs, limit) => {
-    try {
-      const other = await theirs(), diff = other / mine - 1;
-      if (!Number.isFinite(diff)) return;
-      log.push({ at: iso(now), series: key, source: SRC[id].name, diff_pct: diff * 100, ok: Math.abs(diff) <= limit });
-    } catch (e) { log.push({ at: iso(now), series: key, source: SRC[id].name, ok: null, reason: e.message }); }
-  };
-  const close = raw.btc_close?.at(-1);
-  if (close) await compare('btc_close', 'kraken', close.v,
-    async () => (await base.kraken()).find(r => r.d === close.d)?.v, 0.01);
-  // BGeometrics: once a day, in the 01:00-01:14 UTC run.
-  const d = new Date(now);
-  if (raw.mvrv && d.getUTCHours() === 1 && d.getUTCMinutes() < 15) {
-    await compare('mvrv', 'bgeo', raw.mvrv.at(-1).v,
-      async () => num((await get('bgeo', 'https://bitcoin-data.com/v1/mvrv/last')).mvrv), 0.05);
-  }
-  // Funding: absolute difference in percentage points per 8 h.
-  const f = raw.funding?.at(-1)?.v;
-  if (Number.isFinite(f)) {
-    const checks = {
-      hyper: async () => {
-        const rows = await get('hyper', 'https://api.hyperliquid.xyz/info', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'fundingHistory', coin: 'BTC', startTime: now - 9 * HOUR }),
-        });
-        return sum(rows.slice(-8).map(r => num(r.fundingRate))) * 100;
-      },
-      deribit: async () => (await get('deribit', 'https://www.deribit.com/api/v2/public/get_funding_rate_value' +
-        `?instrument_name=BTC-PERPETUAL&start_timestamp=${now - 8 * HOUR}&end_timestamp=${now}`)).result * 100,
+    const simple = (key, label, unit, v, links, why) => {
+      const r = v && typeof v === 'object' ? v : { value: v };
+      const t = Date.parse(r.as_of), fresh = fin(t) && now - t <= DAY && fin(num(r.value));
+      return plain(key, label, fresh ? num(r.value) : null, unit, { as_of: r.as_of, source: r.source, links, why, reason: fin(num(r.value)) ? 'stale or undated' : undefined });
     };
-    for (const [id, fn] of Object.entries(checks)) {
-      try {
-        const diff = await fn() - f;
-        log.push({ at: iso(now), series: 'funding', source: SRC[id].name, diff_pp: diff, ok: Math.abs(diff) <= 0.02 });
-      } catch (e) { log.push({ at: iso(now), series: 'funding', source: SRC[id].name, ok: null, reason: e.message }); }
-    }
-  }
-  return log;
-}
+    const liq = sr.liquidations ?? {}, sub = k => ({ value: liq[k], as_of: liq.as_of, source: liq.source });
+    c.liquidations_long = context(simple('liq_long', 'Liquidations 24h, longs', 'USD', sub('long'), [CA('liquidations')], 'Forced long closures.'));
+    c.liquidations_short = context(simple('liq_short', 'Liquidations 24h, shorts', 'USD', sub('short'), [CA('liquidations')], 'Forced short closures.'));
+    c.long_short = context(simple('long_short', 'Long/short ratio', 'ratio', sr.long_short ?? sr.longShort, [CA('long-short-ratio')], 'Positioning skew; accounts or positions basis unverified.'));
+    c.basis = simple('basis', 'Quarterly basis, annualised', '%', sr.basis, [DER], 'Cost of leveraged long exposure.');
+    c.dvol = context(simple('dvol', 'DVOL', 'index', sr.dvol, [DER], 'Expected BTC volatility.'));
+    c.skew = context(simple('skew', '25-delta skew', 'vol points', sr.skew, [DER], 'Relative demand for downside protection.'));
 
-// ---------- main ----------
-export async function fetchAllSources(env, nowIso) {
-  const now = Date.parse(nowIso);
-  const quality = {}, series = {}, history = {}, raw = {};
-  const screensRaw = { crypto: {}, bonds: {}, fx: {}, stocks: {} };
-  let crosscheck_log = [];
-  try {
-    const http = makeHttp(quality);
-    // After a persistent 429, stop calling that provider so the run can finish.
-    const chain = {}, tripped = new Set();
-    const get = (id, url, opt) => {
-      const p = (chain[id] ?? Promise.resolve()).then(async () => {
-        if (tripped.has(id)) throw new Error(`${SRC[id].name}: skipped after HTTP 429`);
-        try { return await http.get(id, url, opt); }
-        catch (e) { if (e.message.includes('HTTP 429')) tripped.add(id); throw e; }
+    const st = get('stablecoins', { alias: ['stablecoin_supply', 'stables'], label: 'Stablecoin supply', unit: 'USD', range: [1, Infinity], stale: 3, links: [LLAMA], why: 'Crypto-native liquidity.' });
+    c.stablecoins = card(st, { change_7d: chg(st.pts, 7, pct), change_30d: chg(st.pts, 30, pct) });
+
+    const paste = (id, label, days) => context(plain(id, label, null, 'USD m', { reason: 'pasted on phone only', links: [L('Farside ETF flows', 'https://farside.co.uk/btc/')], stale: days }));
+    c.pasted = [paste('etf_1d', 'ETF flows, 1-day', 3), paste('etf_5d', 'ETF flows, 5-day', 3), paste('etf_20d', 'ETF flows, 20-day', 3), paste('netflow', 'Exchange netflow', 7)];
+
+    c.price_oi = [['24h', 1], ['7d', 7]].map(([window, n]) => {
+      const p = chg(price.pts, n, pct), o = chg(oi.pts, n, pct);
+      let reading = 'unread';
+      if (p != null && o != null) {
+        if (Math.abs(p) < 1 || Math.abs(o) < 2) reading = 'no clear move';
+        else if (p > 0) reading = o > 0 ? 'New longs' + (oiw >= 0.03 ? '; crowded' : '') : 'Short covering';
+        else reading = o > 0 ? 'New shorts' + (oiw < 0 ? '; squeeze risk' : '') : 'Longs closing; flush';
+      }
+      return { window, price_change: p, oi_change: o, reading, price_as_of: price.last?.d ?? null, oi_as_of: oi.last?.d ?? null };
+    });
+  });
+
+  // ---------- §7 Bonds ----------
+  const rate = (id, links, extra = {}) => get(id, { label: id, unit: '%', lag: 'biz', stale: 5, range: [-3, 25], links, ...extra });
+  section('bonds', b => {
+    const y = t => TSY(`daily_treasury_${t}`);
+    const nominal = id => rate(id, [fred(id), y('yield_curve')], { why: 'Treasury yield: price of money.' });
+    const list = [
+      ...['DGS3MO', 'DGS2', 'DGS5', 'DGS10', 'DGS30'].map(nominal),
+      rate('T10Y2Y', [fred('T10Y2Y'), y('yield_curve')], { why: 'Curve slope; inversion is not a timing tool.' }),
+      rate('T10Y3M', [fred('T10Y3M'), y('yield_curve')], { why: 'Curve slope; inversion is not a timing tool.' }),
+      rate('DFII10', [fred('DFII10'), y('real_yield_curve')], { why: 'Real yield; rises tend to pressure risk assets.' }),
+      rate('T10YIE', [fred('T10YIE'), y('yield_curve')], { why: 'Market inflation expectation.' }),
+      rate('THREEFYTP10', [fred('THREEFYTP10')], { why: 'Estimated term premium.', stale: 10 }),
+      rate('BAMLH0A0HYM2', [fred('BAMLH0A0HYM2')], { why: 'High-yield credit stress.', restricted: 'always' }),
+      rate('BAMLC0A0CM', [fred('BAMLC0A0CM')], { why: 'Investment-grade credit stress.', restricted: 'always' }),
+      rate('EFFR', [fred('EFFR'), NYFED], { why: 'Effective policy rate.' }),
+      get('MOVE', { alias: ['^MOVE', 'move'], label: 'MOVE', unit: 'index', stale: 5, range: [0.01, 1e3], restricted: true, links: [yahoo('^MOVE')], why: 'Bond-market volatility.' })
+    ];
+    const by = Object.fromEntries(list.map(s => [s.id, s]));
+    b.cards = list.map(s => {
+      const f = s.id === 'MOVE' ? (a, z) => a - z : bp, p = s.pts;
+      const d20 = p.slice(20).map((x, i) => f(x.v, p[i].v)).slice(-756);
+      return card(s, {
+        change_unit: s.id === 'MOVE' ? 'points' : 'bp',
+        chg_1: chg(p, 1, f), chg_5: chg(p, 5, f), chg_20: chg(p, 20, f),
+        pct_252: p.length ? rank(tail(p, 252), p.at(-1).v) : null,
+        z_3y: d20.length >= 20 && sd(d20) ? (d20.at(-1) - mean(d20)) / sd(d20) : null,
+        short_history: p.length < 776, observations: p.length
       });
-      chain[id] = p.catch(() => {});
-      return p;
+    });
+    const join = (a, z) => { const m = new Map(z.pts.map(x => [x.d, x.v])); return a.pts.filter(x => m.has(x.d)).map(x => ({ d: x.d, a: x.v, b: m.get(x.d) })); };
+    const c = join(by.DGS10, by.DGS2);
+    let tag = null;
+    if (c.length > 20) {
+      const d10 = bp(c.at(-1).a, c.at(-21).a), d2 = bp(c.at(-1).b, c.at(-21).b);
+      const ds = d10 - d2, m = d10 + d2;
+      tag = Math.abs(ds) <= 10 + 1e-9 ? 'Parallel' : ds > 0 ? 'steepener' : 'flattener';
+      if (tag !== 'Parallel') tag = m < 0 ? `Bull ${tag}` : m > 0 ? `Bear ${tag}` : tag;
+    }
+    b.curve = { tag, as_of: c.at(-1)?.d ?? null, note: 'Curve inversion is not a timing tool.' };
+    const e = join(by.DGS2, by.EFFR).at(-1);
+    const gap = e ? bp(e.a, e.b) : null;
+    b.cut_pricing = { value_bp: gap, reading: gap == null ? 'unread' : gap <= -50 ? 'cuts priced' : gap >= 25 ? 'hikes priced' : 'on hold', as_of: e?.d ?? null, note: 'Rough proxy: 2-year minus EFFR.' };
+    b.corr_btc_2y_60d = corr(by.DGS2.pts, true);
+  });
+
+  // ---------- §8 FX ----------
+  const position = (p, ns) => {
+    const m = ns.map(n => sma(p, n)), x = p.at(-1)?.v;
+    return m.some(v => v == null) ? null : m.every(v => x > v) ? 'all above' : m.every(v => x < v) ? 'all below' : 'mixed';
+  };
+  const changes = p => ({ chg_1: chg(p, 1, pct), chg_5: chg(p, 5, pct), chg_20: chg(p, 20, pct), pct_252: p.length >= 252 ? rank(tail(p, 252), p.at(-1).v) : null });
+  section('fx', f => {
+    const pairs = [['EURUSD', [0.5, 2]], ['USDJPY', [70, 250]], ['GBPUSD', [0.8, 2.5]]]
+      .map(([id, range]) => get(id, { alias: [`${id}=X`, id.toLowerCase()], label: id, unit: 'rate', range, stale: 5, restricted: true, links: [yahoo(`${id}=X`), FRANK], why: 'Tracks dollar strength and funding stress.' }));
+    f.cards = pairs.map(s => {
+      const p = s.pts, r = tail(p, 21).map((v, i, a) => i ? Math.log(v / a[i - 1]) : null).slice(1);
+      return card(s, { ...changes(p), sma_position: position(p, [20, 50, 200]), vol_20d_ann: r.length === 20 ? sd(r) * Math.sqrt(252) * 100 : null, corr_btc_60d: corr(p) });
+    });
+    const below = pairs.map(s => { const m = sma(s.pts, 50); return m == null ? null : s.pts.at(-1).v < m; });
+    f.usd_breadth = below.includes(null) ? null : Number(below[0]) + Number(!below[1] && pairs[1].pts.at(-1).v > sma(pairs[1].pts, 50)) + Number(below[2]);
+    const j = chg(pairs[1].pts, 5, pct);
+    f.carry_stress = j == null ? null : j <= -3;
+  });
+
+  // ---------- §9 Stocks ----------
+  section('stocks', k => {
+    const eq = (id, label, alias, sym, fid, more = {}) => get(id, { alias, label, unit: 'index', stale: 5, range: [0.01, 1e6], restricted: 'always', links: [yahoo(sym), more.alt || fred(fid)], why: more.why || 'Equity risk appetite.' });
+    const vol = { why: 'Expected US equity volatility.' };
+    const list = [
+      eq('VIX', 'VIX', ['^VIX', 'vix', 'VIXCLS'], '^VIX', 'VIXCLS', vol),
+      eq('VIX3M', 'VIX3M', ['^VIX3M', 'vix3m', 'VXVCLS'], '^VIX3M', 'VXVCLS', { ...vol, alt: CBOE }),
+      eq('SP500', 'S&P 500', ['^GSPC', 'sp500', 'spx'], '^GSPC', 'SP500'),
+      eq('NASDAQCOM', 'Nasdaq Composite', ['^IXIC', 'nasdaq', 'ixic'], '^IXIC', 'NASDAQCOM'),
+      eq('NASDAQ100', 'Nasdaq-100', ['^NDX', 'ndx'], '^NDX', 'NASDAQ100')
+    ];
+    const [vix, v3, spx, ixic, ndx] = list;
+    const dd = p => p.length >= 252 ? (p.at(-1).v / Math.max(...tail(p, 252)) - 1) * 100 : null;
+    k.cards = list.map(s => card(s, { ...changes(s.pts), sma_position: position(s.pts, [50, 200]), drawdown_52w: dd(s.pts), corr_btc_60d: corr(s.pts) }));
+    const v = vix.pts.at(-1)?.v, m3 = v3.pts.find(x => x.d === vix.pts.at(-1)?.d)?.v;
+    const j5 = chg(vix.pts, 5, pct), s200 = sma(spx.pts, 200), draw = dd(ixic.pts);
+    const sm = new Map(spx.pts.map(x => [x.d, x.v]));
+    const rel = ndx.pts.filter(x => sm.has(x.d)).map(x => ({ v: x.v / sm.get(x.d) }));
+    k.flags = {
+      vix_elevated: v == null ? null : v > 25, vix_stress: v == null ? null : v > 30,
+      vix_jump_5d: j5 == null ? null : j5 >= 25, backwardation: v == null || m3 == null ? null : v / m3 > 1,
+      spx_below_200d: s200 == null ? null : spx.pts.at(-1).v < s200,
+      nasdaq_drawdown: draw == null ? null : draw <= -20 ? '20% or more' : draw <= -10 ? '10% or more' : 'under 10%',
+      ndx_spx_chg_20: chg(rel, 20, pct)
     };
-    const base = makeAdapters({ get }, env, now);
-    extraAdapters(get, env, now, base);
+    const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(now);
+    k.market_closed = !tradingDay(nyDate);
+    k.market_date = nyDate;
+  });
 
-    await Promise.all(SOURCES_CONFIG.map(async spec => {
-      const { key, unit, human_url } = spec;
-      try {
-        const r = await resolve(spec, base.CHAINS, now);
-        const restricted = !!r.id && !M1_PERMITS.has(r.id) && (SRC[r.id].restricted || RESTRICTED_KEYS.has(key));
-        let reason = r.errors.join('; ') || undefined;
-        if (restricted || spec.licenceRestricted)
-          reason = reason?.replace(/-?[\d.]+(e[+-]?\d+)? out of range/g, 'value out of range');
-        series[key] = {
-          value: r.last ? (restricted ? WITHHELD : r.last.v) : null,
-          unit, source: r.id ? SRC[r.id].name : null,
-          as_of: r.last ? iso(r.last.t) : null, fetched_at: new Date().toISOString(),
-          status: r.status, ...(reason && { reason }), human_url,
-          ...(restricted && { derivedOnly: true }), ...(r.rows && derive(r.rows, unit)),
-        };
-        if (r.status === 'fallback') http.stat(r.id).fallback_used = true;
-        if (!r.rows) return;
-        const predicted = r.last.extra?.predicted;
-        if (key === 'funding' && Number.isFinite(predicted))
-          series[key].predicted = restricted ? WITHHELD : predicted;
-        if (key === 'market') screensRaw.crypto.market = { source: SRC[r.id].name, ...r.last.extra };
-        if (r.status === 'stale') return; // shown, never scored
-        if (HISTORY_KEYS.includes(key)) history[key] = historyOf(r.rows, restricted, now);
-        if (key === 'basis') raw.basis = r.last.extra;
-        else raw[key] = r.rows.map(({ d, t, v }) => ({ d, t, v }));
-      } catch (e) {
-        series[key] = { value: null, unit, source: null, as_of: null, fetched_at: new Date().toISOString(),
-          status: 'unread', reason: `${key}: internal error (${e.name})`, human_url };
-      }
-    }));
+  latest.screens = { ...out, diagnostics: { missing: [...missing], available: { series: Object.keys(data?.series || {}), history: Object.keys(data?.history || {}), screensRaw: Object.keys(sr) } } };
 
-    const groups = {
-      crypto: ['funding', 'oi', 'liquidations', 'long_short', 'stablecoins', 'basis', 'dvol', 'skew'],
-      bonds: ['dgs3mo', 'dgs2', 'dgs5', 'dgs10', 'dgs30', 'dfii10', 't10y2y', 't10y3m', 't10yie',
-        'threefytp10', 'hy_oas', 'ig_oas', 'effr', 'move'],
-      fx: ['dxy', 'dtwexbgs', 'eurusd', 'usdjpy', 'gbpusd'],
-      stocks: ['sp500', 'nasdaq', 'ndx', 'vix', 'vix3m'],
+  // ---------- §10 Zones ----------
+  try {
+    const anchor = CONFIG?.mvrv ?? CONFIG?.mvrvAnchors ?? {};
+    const capAt = anchor.cap ?? 2.5, lowAt = anchor.low ?? 1;
+    const mvrv = get('mvrv', { alias: ['MVRV', 'CapMVRVCur'], range: [0.2, 10], stale: 3, links: [CM, L('BGeometrics (cross-check)', 'https://charts.bgeometrics.com/')] });
+    const hash = get('hashrate', { alias: ['hash_rate', 'hashRate', 'HashRate'], range: [1e-9, Infinity], stale: 3, links: [CM, L('mempool.space', 'https://mempool.space/graphs/mining/hashrate-difficulty')] });
+    const rev = get('issuance_fees_usd', { alias: ['issuance_plus_fees', 'miner_revenue', 'minerRevenue', 'IssTotUSD_plus_fees'], range: [1, Infinity], stale: 3, links: [CM, L('Blockchain.com', 'https://www.blockchain.com/explorer/charts/miners-revenue')] });
+    const fng = get('fear_greed', { alias: ['fng', 'fearGreed'], range: [0, 100], stale: 3, links: [L('alternative.me', 'https://alternative.me/crypto/fear-and-greed-index/')] });
+
+    const P = price.pts, px = P.at(-1)?.v ?? null;
+    const w200 = sma(P, 1400), d200 = sma(P, 200), mayer = d200 ? px / d200 : null;
+    const mayers = [];
+    for (let i = 200, sum = P.slice(0, 200).reduce((s, x) => s + x.v, 0); i <= P.length; i++) {
+      mayers.push(P[i - 1].v / (sum / 200));
+      if (i < P.length) sum += P[i].v - P[i - 200].v;
+    }
+    const m = mvrv.pts.at(-1)?.v ?? null;
+    const mPct = mvrv.pts.length >= 730 ? rank(mvrv.pts.map(x => x.v), m) : null;
+    const puell = rev.pts.length >= 365 ? rev.pts.at(-1).v / sma(rev.pts, 365) : null;
+    let cross = null;
+    const H = hash.pts;
+    if (H.length >= 90) {
+      cross = false;
+      for (let i = H.length - 29; i <= H.length; i++) if (sma(H, 30, i) > sma(H, 60, i) && sma(H, 30, i - 1) <= sma(H, 60, i - 1)) cross = true;
+    }
+    const F = fng.pts.at(-1)?.v ?? null;
+    const same = P.find(x => x.d === mvrv.pts.at(-1)?.d)?.v;
+    const realised = same && m ? same / m : null;
+    const up = chg(P, 1, pct), oiUp = chg(oi.pts, 1, pct);
+    const fast = sma(P, 111), slow = sma(P, 350);
+
+    const cond = (id, label, value, threshold, met, s, note) => ({
+      id, label, value: s?.hide ? null : value, display: s?.hide ? WITHHELD : null, threshold,
+      met: met ?? null, status: met == null ? 'unread' : 'ok',
+      reason: met == null ? s?.reason || 'insufficient history or input missing' : null,
+      as_of: s?.last?.d ?? null, source: s?.source ?? null, links: s?.o.links ?? [], note: note ?? null,
+      manual: { type: 'tristate', options: ['met', 'not met', 'unread'], stale_days: s?.o.stale ?? 3 },
+      near_extremes: 'not computed'
+    });
+    const test = (v, fn) => v == null ? null : fn(v);
+    const bottom = [
+      cond('b_200w', 'Price below 200-week SMA', w200 ? pct(px, w200) : null, '< 0% from SMA', w200 ? px < w200 : null, price),
+      cond('b_mvrv', 'MVRV below 1', m, `< ${lowAt}`, test(m, v => v < lowAt), mvrv),
+      cond('b_mayer', 'Mayer below 1', mayer, '< 1', test(mayer, v => v < 1), price),
+      cond('b_puell', 'Puell below 0.8', puell, '< 0.8', test(puell, v => v < 0.8), rev),
+      cond('b_hash', 'Hash recovery cross within 30 days', null, '30d SMA crosses above 60d', cross, hash),
+      cond('b_funding', 'Funding -0.03% or less', oiw, '<= -0.03% per 8h', test(oiw, v => v <= -0.03), fund),
+      cond('b_fng', 'Fear and Greed 20 or less', F, '<= 20', test(F, v => v <= 20), fng)
+    ];
+    const top = [
+      cond('t_mvrv', 'MVRV high', m, `>= ${capAt} or percentile >= 90`, m == null ? null : m >= capAt ? true : mPct == null ? null : mPct >= 90, mvrv),
+      cond('t_mayer', 'Mayer above 2.4', mayer, '> 2.4', test(mayer, v => v > 2.4), price),
+      cond('t_puell', 'Puell above 2.2', puell, '> 2.2', test(puell, v => v > 2.2), rev),
+      cond('t_funding', 'Funding high with price and OI up', oiw, '>= 0.05%, price and OI up', oiw == null || up == null || oiUp == null ? null : oiw >= 0.05 && up > 0 && oiUp > 0, fund),
+      cond('t_fng', 'Fear and Greed 75 or more', F, '>= 75', test(F, v => v >= 75), fng),
+      cond('t_etf', 'ETF 5-day sum turns negative (manual)', null, 'positive to negative', null, null, 'Set on the phone from pasted rows.'),
+      cond('t_pi', '111-day SMA above 2 x 350-day SMA', slow ? pct(fast, 2 * slow) : null, '> 0% gap', slow ? fast > 2 * slow : null, price, 'Caveat: only about 3 past data points.')
+    ];
+    const count = a => ({ met: a.filter(x => x.met === true).length, readable: a.filter(x => x.met !== null).length, total: a.length, conditions: a });
+    const show = v => price.hide || mvrv.hide ? null : v;
+    const band = (label, base, lo, hi) => ({ label, low: base == null ? null : show(base * lo), high: base == null ? null : show(base * hi), cycles: 3, as_of: price.last?.d ?? null });
+    const two = sma(P, 730);
+    latest.zones = {
+      note: 'Based on about 3 cycles. Ranges, not targets. Zones never vote.',
+      bottom: count(bottom), top: count(top),
+      levels: {
+        realised_price: show(realised), distance_realised_pct: realised ? pct(px, realised) : null,
+        sma_200w: show(w200), distance_200w_pct: w200 ? pct(px, w200) : null,
+        mayer, mayer_percentile: mayers.length >= 730 ? rank(mayers, mayer) : null,
+        mvrv_percentile: mPct,
+        days_below_realised_pct: mvrv.pts.length >= 730 ? 100 * mvrv.pts.filter(x => x.v < 1).length / mvrv.pts.length : null,
+        history_from: mvrv.pts[0]?.d ?? null, display: price.hide || mvrv.hide ? WITHHELD : null
+      },
+      ranges: [
+        band('Floor band: 0.85 to 1.10 x realised price', realised, 0.85, 1.10),
+        band('Upper band: 2.5 to 4.5 x realised price', realised, 2.5, 4.5),
+        band('2-year MA band: 1 to 5 x the average', two, 1, 5)
+      ]
     };
-    for (const [screen, keys] of Object.entries(groups))
-      for (const k of keys) screensRaw[screen][k] = series[k];
-
-    crosscheck_log = await crossCheck(base, get, series, raw, now);
   } catch (e) {
-    (quality.fetcher ??= { errors_24h: 1, notes: [] }).notes.push(`sources: ${e.name}`);
+    latest.zones = { error: `not built: ${e.message}` };
   }
-  const result = { series, history, screensRaw, quality, crosscheck_log };
-  return Object.defineProperty(result, 'raw', { value: raw }); // never serialised
+  return latest;
 }
