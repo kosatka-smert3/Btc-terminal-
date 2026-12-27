@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CONFIG, scoreSignal, computeVerdict } from './engine.js';
 import { fetchAllSources } from './sources.mjs';
-import { PARAMS, HORIZON_SET, configHash, evidenceBadge, forwardLogStats } from './backtest.mjs';
+import {
+  PARAMS, HORIZON_SET, configHash, evidenceBadge, forwardLogStats, forwardLogSummary,
+} from './backtest.mjs';
 import { attachScreens } from './screens.mjs';
 
 const DAY = 864e5, HOUR = 36e5;
@@ -117,6 +119,64 @@ export function scoreAll(data, nowIso) {
   return signals;
 }
 
+// ---------- card values (R-04, 3.5) ----------
+// What each signal card shows. Display only: scoring stays in engine.js.
+// Levels of restricted series are withheld; ratios, changes and z-scores are published.
+const UNIT = {
+  mvrv: 'ratio', mayer: 'ratio', puell: 'ratio', netliq: 'z', stablecoins: '%', dgs2: 'bp', dfii10: 'bp',
+  dxy: '%', hy_oas: 'bp', vix: 'index', equity_trend: 'score', regime: 'score', oi_price: 'score',
+  funding: '% per 8h', basis: '%', fng: 'index', hash_ribbon: 'score', liquidations: 'USD',
+  long_short: 'ratio', dvol: 'index', skew: 'vol points', etf_flows: 'USD', netflow: 'BTC',
+};
+const CARD_SERIES = {
+  ...NEEDS, hash_ribbon: ['hashrate'], liquidations: ['liquidations'], long_short: ['long_short'],
+  dvol: ['dvol'], skew: ['skew'], etf_flows: ['etf_flows'], netflow: ['netflow'],
+};
+const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+const back = (a, n) => a?.length > n ? [a.at(-1), a.at(-1 - n)] : [];
+const METRIC = {
+  mayer: i => i.closes?.length >= CONFIG.windows.sma
+    ? i.closes.at(-1) / avg(i.closes.slice(-CONFIG.windows.sma)) : null,
+  puell: i => i.revenue?.length >= CONFIG.windows.puell
+    ? i.revenue.at(-1) / avg(i.revenue.slice(-CONFIG.windows.puell)) : null,
+  netliq: i => {
+    const { netliqChange: c, netliqZ: z } = CONFIG.windows;
+    const w = i.weeks?.slice(-(c + z)) ?? [];
+    if (w.length < c + z || !w.every(x => [x.walcl, x.wdtgal, x.rrp].every(Number.isFinite))) return null;
+    const level = w.map(x => x.walcl - x.wdtgal - x.rrp * 1000);
+    const d = level.slice(c).map((v, k) => v - level[k]), m = avg(d);
+    const sd = Math.sqrt(avg(d.map(x => (x - m) ** 2)));
+    return sd > 0 ? (d.at(-1) - m) / sd : 0;
+  },
+  stablecoins: i => { const [a, b] = back(i.series, CONFIG.windows.stable); return b ? (a / b - 1) * 100 : null; },
+  dgs2: i => { const [a, b] = back(i.series, CONFIG.windows.change); return b === undefined ? null : (a - b) * 100; },
+  dxy: i => { const [a, b] = back(i.series, CONFIG.windows.change); return b ? (a / b - 1) * 100 : null; },
+  basis: i => i.future > 0 && i.index > 0 && i.days > 0 ? (i.future / i.index - 1) * 365 / i.days * 100 : null,
+};
+METRIC.dfii10 = METRIC.dgs2;
+METRIC.hy_oas = METRIC.dgs2;
+const LEVEL = { mvrv: 'mvrv', vix: 'vix', funding: 'funding', fng: 'fng', liquidations: 'liquidations',
+  long_short: 'long_short', dvol: 'dvol', skew: 'skew' };
+
+function cardFields(id, inputs, series) {
+  const ids = CARD_SERIES[id] ?? [];
+  const all = ids.map(k => series[k]);
+  const main = series[id === 'oi_price' ? 'oi' : ids[0]];
+  const bad = all.find(x => !x || ['unread', 'stale'].includes(x.status));
+  let value = null;
+  if (!bad && METRIC[id]) value = METRIC[id](inputs[id] ?? {});
+  if (!bad && LEVEL[id]) value = series[LEVEL[id]]?.derivedOnly ? WITHHELD : series[LEVEL[id]]?.value ?? null;
+  if (Number.isFinite(value)) value = Math.round(value * 1e4) / 1e4;
+  return {
+    value, unit: UNIT[id] ?? '',
+    source: [...new Set(all.map(x => x?.source).filter(Boolean))].join(' + ') || null,
+    as_of: all.map(x => x?.as_of).filter(Boolean).sort()[0] ?? null,
+    fetched_at: main?.fetched_at ?? null,
+    data_status: !all.length || all.some(x => !x) ? 'unread'
+      : ['unread', 'stale', 'fallback'].find(k => all.some(x => x.status === k)) ?? 'ok',
+  };
+}
+
 // ---------- validation gates (11.2 as amended by A-18, R-12) ----------
 export async function readValidation(dir) {
   const off = why => ({ validation: null, note: `${why}: all signals provisional, verdict Unvalidated` });
@@ -128,7 +188,13 @@ export async function readValidation(dir) {
   if (v.config_hash !== configHash()) return off('validation.json is for another config; rerun the backtest');
   return { validation: v, note: null };
 }
+const shortGate = reason => {
+  const r = String(reason ?? 'not evaluated').replace(/ \(input rows:.*$/, '');
+  const days = r.match(/history (\d+) days, needs (\d+)/);
+  return days ? `history ${days[1]} of ${days[2]} days` : r.split('; ')[0];
+};
 // A manual value may vote even where the signal failed the gate (A-15).
+// A gated signal is "context": it carries no weight and is never listed as unread.
 export function applyGate(signals, gates) {
   if (!gates) return signals;
   return Object.fromEntries(Object.entries(signals).map(([id, s]) => {
@@ -136,8 +202,29 @@ export function applyGate(signals, gates) {
     const gate = gates[id];
     if (gate?.votes === true || s.manual) return [id, { ...s, provisional: false }];
     return [id, { ...s, score: null, status: 'context', provisional: false,
-      reason: `validation gate: ${gate?.reason ?? 'not evaluated'}` }];
+      reason: `validation gate: ${shortGate(gate?.reason)}`, gate_reason: gate?.reason ?? 'not evaluated',
+      ...(s.status === 'unread' && { data_reason: s.reason }) }];
   }));
+}
+
+// engine.js lists every non-voting signal as unread; split the gated ones out.
+function presentVerdict(v, scores) {
+  const gated = id => scores[id]?.status === 'context';
+  const layers = Object.fromEntries(Object.entries(v.layers).map(([name, l]) => {
+    const clusters = Object.fromEntries(Object.entries(l.clusters).map(([c, x]) =>
+      [c, CONFIG.layers[name][c].every(gated) ? { ...x, status: 'context' } : x]));
+    const pct = `${Math.round(l.coverage * 100)}%`;
+    const summary = l.score === null
+      ? `Not read: coverage ${pct}, needs ${Math.round(CONFIG.thresholds.layerCoverage * 100)}%`
+      : `Score ${l.score > 0 ? '+' : ''}${l.score.toFixed(2)} on a -2 to +2 scale, coverage ${pct}`;
+    return [name, { ...l, clusters, summary }];
+  }));
+  const context = v.unread.filter(u => gated(u.id));
+  return {
+    ...v, layers, unread: v.unread.filter(u => !gated(u.id)), context_only: context,
+    context_summary: context.length
+      ? `${context.length} of ${VOTING.length} signals are context only (failed this horizon's validation gate)` : null,
+  };
 }
 
 // ---------- one horizon's verdict ----------
@@ -169,7 +256,7 @@ export function horizonVerdicts({ signals, validation, note, logRows, newLog }) 
     if (gates) badge = evidenceBadge(gates.composite_gate, forwardLogStats(logRows, z, newLog ? 1 : 0));
     return [z.key, {
       scores,
-      verdict: { ...v, badge, horizon: z.h, manual_inputs: v.manualInputs,
+      verdict: { ...presentVerdict(v, scores), badge, horizon: z.h, manual_inputs: v.manualInputs,
         validation_note: note, ...(validation && { validated_at: validation.generated_at }) },
     }];
   }));
@@ -281,8 +368,11 @@ export async function run({
   const newLog = due && (!prev || prev.date < date);
 
   const signals = scoreAll(data, nowIso);
+  const inputs = buildInputs(data, nowIso);
+  for (const id of Object.keys(signals))
+    signals[id] = { ...signals[id], ...cardFields(id, inputs, data.series) };
   for (const [id, score] of Object.entries(manual))
-    if (VOTING.includes(id)) signals[id] = { score, status: 'ok', reason: null, manual: true };
+    if (VOTING.includes(id)) signals[id] = { ...signals[id], score, status: 'ok', reason: null, manual: true };
 
   const { validation, note } = await readValidation(dir);
   const by = horizonVerdicts({ signals, validation, note, logRows, newLog });
@@ -310,8 +400,8 @@ export async function run({
   }
 
   const rows = parse(log, LOG_HEAD);
-  const count = h => rows.filter(r => r[`ret_${h}d`]).length;
   const quality = structuredClone(data.quality ?? {});
+  for (const q of Object.values(quality)) q.fallback ??= 'none';
   for (const [name, text] of Object.entries(ATTRIBUTION))
     for (const key of Object.keys(quality))
       if (key.startsWith(name)) quality[key].attribution = text;
@@ -329,6 +419,7 @@ export async function run({
     signals: by.monthly.scores,
     signals_by_horizon: Object.fromEntries(HORIZON_SET.map(z => [z.key, by[z.key].scores])),
     layers,
+    layers_by_horizon: Object.fromEntries(HORIZON_SET.map(z => [z.key, by[z.key].verdict.layers])),
     verdict: monthly,
     ...Object.fromEntries(HORIZON_SET.filter(z => z.key !== 'monthly')
       .map(z => [z.verdict, by[z.key].verdict])),
@@ -337,13 +428,10 @@ export async function run({
     quality,
     composite_history: compositeHistory(HORIZON_SET.at(-1)),
     composite_history_by_horizon: Object.fromEntries(HORIZON_SET.map(z => [z.key, compositeHistory(z)])),
-    forward_log: {
-      rows: rows.length, first_date: rows[0]?.date ?? null, last_date: rows.at(-1)?.date ?? null,
-      matured: Object.fromEntries(HORIZONS.map(h => [`${h}d`, count(h)])),
-    },
+    forward_log: forwardLogSummary(rows),
   };
-  
-   attachScreens(latest, data, Date.now());
+
+  attachScreens(latest, data, nowMs);
   if (!dryRun) {
     await mkdir(dir, { recursive: true });
     if (due) await appendFunding(join(dir, 'funding_daily.json'), data, date);
