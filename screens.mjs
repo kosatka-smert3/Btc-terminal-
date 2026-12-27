@@ -104,7 +104,46 @@ export function attachScreens(latest, data, nowMs = Date.now()) {
   catch (e) { latest.theory = { label: 'No read', composite: null, readWeight: 0, totalWeight: 1, contributions: [], missing: [{ id: 'all', reason: e.message }], tag: TAG, disclaimer: DISC }; }
   try { latest.dayPlan = dayPlan(latest, data || {}, t); }
   catch (e) { latest.dayPlan = unreadPlan(`not built: ${e.message}`); }
+  try { latest.theory.sensitivity = sensitivity(latest.theory); } catch {}
+  try { latest.alerts = alerts(latest, t); } catch {}
   return latest;
+}
+
+const labelOf = C => C == null ? 'No read' : C >= .45 ? 'Strong bullish' : C >= .15 ? 'Bullish' : C > -.15 ? 'Neutral' : C > -.45 ? 'Bearish' : 'Strong bearish';
+
+// One signal at a time set to +2 or -2; unread signals get no scenario.
+function sensitivity(t) {
+  const list = t.contributions, W = list.reduce((a, c) => a + c.weight, 0);
+  const scenarios = [];
+  for (const id of ['funding', 'dxy', 'regime', 'fng']) {
+    const hit = list.find(c => c.id === id);
+    if (!hit) continue;
+    for (const to of [2, -2]) {
+      const C = t.composite == null ? null : Math.round(list.reduce((a, c) => a + c.weight * (c.id === id ? to : c.score) / 2, 0) / W * 1e6) / 1e6;
+      scenarios.push({ id, from: hit.score, to, label: labelOf(C), composite: C });
+    }
+  }
+  return { baseline: { label: t.label, composite: t.composite }, scenarios };
+}
+
+function alerts(latest, now) {
+  const items = [], add = (id, message, value) => items.push({ id, message, value });
+  const z = latest.zones || {};
+  for (const [id, key, name] of [['zoneBottom', 'bottom', 'Bottom'], ['zoneTop', 'top', 'Top']]) {
+    const c = z[key];
+    if (c?.met >= 5) add(id, `${name} zone: many conditions met`, `${c.met}/${c.readable}`);
+  }
+  const value = id => z.top?.conditions?.find(c => c.id === id)?.value;
+  const F = value('t_fng'), R = value('t_funding'); // funding is in % per 8h
+  if (fin(F) && (F <= 20 || F >= 75)) add('fng', F <= 20 ? 'Fear and Greed very low' : 'Fear and Greed very high', F);
+  if (fin(R) && (R <= -.03 || R >= .05)) add('funding', R < 0 ? 'Funding strongly negative (% per 8h)' : 'Funding strongly positive (% per 8h)', R);
+  const p = latest.dayPlan;
+  if (p && !p.unread && p.entry && fin(p.price) && fin(p.atr14) && Math.max(p.entry[0] - p.price, p.price - p.entry[1], 0) <= .25 * p.atr14)
+    add('entry', 'Price is at or near the theoretical plan zone', p.price);
+  for (const m of latest.theory?.missing || [])
+    if (['dxy', 'netliq'].includes(m.id) && /stale|missing/i.test(m.reason)) add(`data_${m.id}`, `Data availability: ${m.id} is unread`, m.reason);
+  const level = items.some(i => /^zone|^funding$/.test(i.id)) ? 'danger' : items.length ? 'warn' : 'info';
+  return { level, items, generated_at: new Date(now).toISOString() };
 }
 
 function build(latest, data, now) {
