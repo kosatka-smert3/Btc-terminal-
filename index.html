@@ -31,6 +31,7 @@ nav{display:flex;flex-wrap:wrap;gap:6px}
 table{border-collapse:collapse;font-size:13px}
 td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right;white-space:nowrap}
 td:first-child,th:first-child{position:sticky;left:0;background:var(--card);text-align:left}
+[hidden]{display:none!important}
 #banner{border-color:var(--bad);color:var(--bad)}
 </style>
 </head>
@@ -43,7 +44,8 @@ td:first-child,th:first-child{position:sticky;left:0;background:var(--card);text
 <section id="verdicts"></section>
 <h2>Layers</h2><nav id="horizons"></nav><section id="layers"></section>
 <h2>Screens</h2><nav id="tabs"></nav><section id="screen"></section>
-<h2>Zones</h2><section id="zones"></section>
+<section id="evidence" hidden></section><section id="quality" hidden></section>
+<section id="zones" hidden></section>
 
 <h2>Paste data</h2>
 <div class="card">
@@ -59,8 +61,6 @@ td:first-child,th:first-child{position:sticky;left:0;background:var(--card);text
 <p id="netOut" class="mut"></p>
 </div>
 
-<h2>Evidence</h2><section id="evidence"></section>
-<h2>Data quality</h2><section id="quality"></section>
 <h2>Limits</h2>
 <ul class="card mut">
 <li>About 3 Bitcoin cycles cannot prove an edge. The ETF era (from January 2024) may behave differently.</li>
@@ -137,7 +137,11 @@ const CAT = [
 let D = null, failed = '', hz = '1d', tab = 'crypto';
 const names = c => [c[2], ...(c[8] || [])];
 const pick = (obj, keys) => { for (const k of keys) { const x = Array.isArray(obj) ? obj.find(o => o && o.id === k) : obj?.[k]; if (x != null) return x; } return null; };
-const signalsFor = h => { const s = D?.signals; return pick(s, [h[0], h[3], h[2]]) ?? s ?? {}; };
+// Monthly is the only horizon that may fall back to the top-level signals.
+const signalsFor = h => D?.signals_by_horizon?.[h[3]] ?? (h[0] === '28d' ? D?.signals : null) ?? {};
+// signal id -> series key in latest.json
+const SERIES = { mvrv: 'mvrv', mayer: 'btc_close', puell: 'revenue', regime: 'btc_close', hash_ribbon: 'hashrate', net_liquidity: 'walcl', stablecoins: 'stablecoins', DGS2: 'dgs2', DFII10: 'dfii10', dxy: 'dxy', BAMLH0A0HYM2: 'hy_oas', VIX: 'vix', equity_trend: 'sp500', funding: 'funding', oi_price: 'oi', basis: 'basis', fear_greed: 'fng', etf_flows: 'etf_flows', netflow: 'netflow' };
+const hman = (h, id, days) => manual(h + ':' + id, days) || manual(id, days);
 
 // ---------- pasted data ----------
 function sums(key, days) {
@@ -189,7 +193,7 @@ for (const [key, parse, days, unit] of PASTE) {
 function verdictFor(h) {
   const published = D?.[h[2]] || {};
   const sigs = signalsFor(h);
-  const edits = CAT.filter(c => !c[9]).map(c => ({ c, m: manual(c[2], c[5]), old: pick(sigs, names(c)) })).filter(e => e.m && e.old);
+  const edits = CAT.filter(c => !c[9]).map(c => ({ c, m: hman(h[0], c[2], c[5]), old: pick(sigs, names(c)) })).filter(e => e.m && e.old);
   if (!edits.length) return { v: published };
   try {
     const opts = { horizon: h[0], config: CONFIG };
@@ -210,14 +214,23 @@ function verdictFor(h) {
 }
 
 function spark(key) {
-  const list = Array.isArray(D?.composite_history) ? D.composite_history : [];
-  const v = list.slice(-90).map(p => typeof p === 'number' ? (key === 'composite' ? p : null) : p?.[key]).filter(Number.isFinite);
+  const v = (D?.composite_history_by_horizon?.[key] || []).slice(-90).map(p => p?.composite).filter(Number.isFinite);
   if (v.length < 2) return el('div', 'mut', '90-day history: unread');
   const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), line = document.createElementNS(ns, 'polyline');
   for (const [k, x] of [['viewBox', '0 -2.1 89 4.2'], ['preserveAspectRatio', 'none'], ['width', '100%'], ['height', '48'], ['aria-label', 'Composite history']]) s.setAttribute(k, x);
   for (const [k, x] of [['points', v.map((y, i) => `${i * 89 / (v.length - 1)},${-y}`).join(' ')], ['fill', 'none'], ['stroke', 'currentColor'], ['vector-effect', 'non-scaling-stroke']]) line.setAttribute(k, x);
   s.append(line);
   return s;
+}
+
+// One line for gated and unread signals; names and reasons only on request.
+function gaps(v, sigs) {
+  const all = Object.entries(sigs), context = all.filter(([, x]) => x?.status === 'context').length;
+  const unread = all.filter(([, x]) => x?.status === 'unread');
+  if (!context && !unread.length) return null;
+  return el('details', 'mut', el('summary', '', `Context only: ${context} signals. Unread: ${unread.length}.`),
+    el('div', '', v.context_summary || 'Context signals do not vote; see Evidence.'),
+    unread.map(([id, x]) => el('div', '', `${id}: ${x.reason || 'no reason given'}`)));
 }
 
 function renderVerdicts() {
@@ -231,13 +244,13 @@ function renderVerdicts() {
       el('div', 'big', v.label || 'No read'),
       tag(v.badge || 'Unvalidated'), old && tag('stale'),
       v.pending && el('div', 'mut', 'Pending: ' + fmt(v.candidate ?? v.pending)),
-      row('Composite', fmt(v.composite)), row('Coverage', fmt(v.coverage)), row('Confidence', fmt(v.confidence)), row('Agreement', fmt(v.agreement)),
+      row('Composite', fmt(v.composite)), row('Coverage', typeof v.coverage === 'number' && v.coverage <= 1 ? Math.round(v.coverage * 100) + '%' : fmt(v.coverage)), row('Confidence', fmt(v.confidence)), row('Agreement', fmt(v.agreement)),
       el('div', 'mut', 'Invalidation: ' + fmt(v.invalidation)),
       v.validation_note && el('div', 'mut', v.validation_note),
-      v.unread && [].concat(v.unread).length ? el('div', 'unread', 'Unread: ' + [].concat(v.unread).map(fmt).join('; ')) : null,
+      gaps(v, signalsFor(h)),
       note && el('div', 'unread', note),
       el('div', 'mut', 'Generated: ' + (D?.generated_at || 'unread')),
-      spark(h[4]));
+      spark(h[3]));
   }));
 }
 
@@ -265,7 +278,7 @@ function override(id, unit, days, choices) {
     const v = choices ? input.value : Number(input.value);
     if (!choices) {
       let ok = Number.isFinite(v);
-      try { const r = validateValue(id, v); ok = ok && r !== false && r?.ok !== false && r?.valid !== false; } catch {}
+      try { const r = validateValue(id.replace(/^\d+d:/, ''), v); ok = ok && r !== false && r?.ok !== false && r?.valid !== false; } catch {}
       if (!ok) { error.textContent = 'Value rejected: check the range and unit.'; return; }
     }
     write('m:' + id, { v, at: Date.now() }); render();
@@ -275,21 +288,26 @@ function override(id, unit, days, choices) {
     el('div', 'mut', `On this phone only. Expires after ${days} days.`));
 }
 
-const SKIP = new Set(['id', 'label', 'value', 'unit', 'as_of', 'source', 'status', 'reason', 'why', 'links', 'manual', 'display', 'context_only', 'pts', 'history', 'points', 'score', 'inputs', 'tag', 'level']);
+// Only these extra fields are shown, each with a plain label.
+const FIELDS = { chg_1: '1 obs change', chg_5: '5 obs change', chg_20: '20 obs change', change_24h: '24h change %', change_7d: '7d change %', change_30d: '30d change %', pct_252: '252-day percentile', z_3y: '3-year z-score', z90: '90-day z-score', annualised: 'Annualised %', predicted: 'Predicted', sma_position: 'Against averages', drawdown_52w: 'From 52-week high %', vol_20d_ann: '20-day volatility %', corr_btc_60d: '60-day BTC correlation' };
 function card(x, days, id) {
-  const m = manual(id, days);
-  const hidden = x.level && /yahoo|cboe|hyperliquid|kraken|coinbase|bgeometrics/i.test(x.source || '');
-  const shown = m ? fmt(m.v) : x.display || (hidden ? 'withheld (licence)' : fmt(x.value));
-  const status = x.status || (x.value == null ? 'unread' : 'ok');
+  const m = manual(id, days) || (id.includes(':') && !/^(bonds|fx|stocks):/.test(id) ? manual(id.split(':')[1], days) : null);
+  const shown = m ? fmt(m.v) : x.display || fmt(x.value);
+  const unit = x.unit === SCORE ? 'score' : x.unit || '';
+  const age = ageClass(m ? new Date(m.at).toISOString() : x.as_of, days);
+  const status = x.status === 'context' ? null : x.status || (x.value == null && !x.display ? 'unread' : 'ok');
+  const derived = x.display && [x.percentile != null && 'percentile ' + fmt(x.percentile), x.zscore != null && 'z-score ' + fmt(x.zscore), x.flag && 'direction ' + x.flag].filter(Boolean).join(', ');
   return el('div', 'card',
-    row(el('b', '', x.label || id), `${shown} ${x.unit === SCORE ? 'score' : x.unit || ''}`),
-    el('div', 'mut ' + ageClass(m ? new Date(m.at).toISOString() : x.as_of, days), m ? 'Entered ' + new Date(m.at).toLocaleString() : `As of ${x.as_of || 'unknown'} (${ageClass(x.as_of, days)})`),
+    row(el('b', '', x.label || id), `${shown} ${x.display || (x.value == null && !m) ? '' : unit}`),
+    el('div', 'mut ' + age, m ? 'Entered ' + new Date(m.at).toLocaleString() : `As of ${x.as_of || 'unknown'} (${age})`),
     el('div', 'mut', 'Source: ' + (m ? 'manual' : x.source || 'not reported')),
-    tag(status), x.context_only && tag('context only', 'mut'), (status === 'provisional' ? false : /provisional|placeholder/i.test(x.tag || x.rule || '')) && tag('provisional'), m && tag('Manual'),
-    x.score != null && tag('score ' + x.score, 'mut'),
-    x.reason && !m && el('div', 'unread', x.reason),
-    Object.entries(x).filter(([k, v]) => !SKIP.has(k) && v != null).map(([k, v]) => row(k.replaceAll('_', ' '), fmt(v), 'mut')),
     el('div', 'mut', x.why || ''),
+    status && tag(status), (x.context_only || x.status === 'context') && tag('context only', 'mut'),
+    /provisional|placeholder/i.test(x.tag || x.rule || x.status || '') && x.status !== 'provisional' && tag('provisional'), m && tag('Manual'),
+    x.score != null && x.unit !== SCORE && tag('score ' + x.score, 'mut'),
+    x.reason && !m && el('div', x.status === 'context' ? 'mut' : 'unread', x.reason),
+    derived && el('div', 'mut', 'Derived: ' + derived),
+    Object.entries(FIELDS).filter(([k]) => x[k] != null).map(([k, label]) => row(label, fmt(x[k]), 'mut')),
     el('div', '', (x.links || []).map(link)),
     override(id, x.unit, days));
 }
@@ -305,20 +323,24 @@ function nav(id, items, current, set) {
 
 function renderLayers() {
   nav('horizons', HZ.map(h => [h[0], h[1]]), hz, k => hz = k);
-  const h = HZ.find(x => x[0] === hz), sigs = signalsFor(h), layers = pick(D?.layers, [h[0], h[3], h[2]]) ?? D?.layers;
+  const h = HZ.find(x => x[0] === hz), sigs = signalsFor(h), layers = D?.layers_by_horizon?.[h[3]] ?? D?.[h[2]]?.layers;
   const etf = sums('etf', 3), net = sums('net', 7), out = [];
   let layer = '', cluster = '';
   for (const c of CAT) {
-    if (c[0] !== layer) { layer = c[0]; cluster = ''; out.push(el('h2', '', 'Layer ' + layer), el('div', 'mut', 'Layer result: ' + fmt(pick(layers, [layer])))); }
+    if (c[0] !== layer) { layer = c[0]; cluster = ''; out.push(el('h2', '', 'Layer ' + layer), el('div', 'mut', layers?.[layer]?.summary || 'Layer result: unread')); }
     if (c[1] !== cluster) { cluster = c[1]; out.push(el('h3', '', cluster)); }
-    const sig = pick(sigs, names(c)) || {}, ser = pick(D?.series, names(c)) || {};
+    const sig = pick(sigs, names(c)) || {}, ser = D?.series?.[SERIES[c[2]]] || {};
+    const urls = (ser.human_url || []).map(u => L(u.name, u.url));
     const x = { ...ser, ...sig };
+    if (ser.derivedOnly && x.value !== null) x.display = 'withheld (licence)';
     x.value = c[4] === SCORE ? sig.score ?? null : sig.value ?? (c[4] === ser.unit ? ser.value : null);
-    Object.assign(x, { label: c[3], unit: c[4], why: c[6], links: ser.links || c[7], context_only: c[9], level: c[10] });
+    Object.assign(x, { label: c[3], unit: c[4], why: c[6], links: urls.length > 1 ? urls : c[7], context_only: c[9] });
+    // The level is shown only when its unit matches the card; a signal value is already derived.
+    if (!(c[10] || c[4] === ser.unit)) delete x.display;
     x.as_of ??= ser.as_of; x.source ??= ser.source;
     const pasted = c[2] === 'etf_flows' ? etf : c[2] === 'netflow' ? net : null;
     if (pasted) Object.assign(x, { value: c[2] === 'etf_flows' ? pasted.n[5] : pasted.n[1], as_of: pasted.asOf, source: 'pasted', status: 'ok', reason: null });
-    out.push(card(x, c[5], c[2]));
+    out.push(card(x, c[5], hz + ':' + c[2]));
   }
   $('layers').replaceChildren(...out);
 }
@@ -329,7 +351,10 @@ function table(head, rows) {
 }
 
 function renderScreen() {
-  nav('tabs', [['crypto', 'Crypto'], ['bonds', 'Bond'], ['fx', 'FX'], ['stocks', 'Stock']], tab, k => tab = k);
+  nav('tabs', [['crypto', 'Crypto'], ['bonds', 'Bond'], ['fx', 'FX'], ['stocks', 'Stock'], ['zones', 'Zones'], ['evidence', 'Evidence'], ['quality', 'Data quality']], tab, k => tab = k);
+  for (const k of ['zones', 'evidence', 'quality']) $(k).hidden = tab !== k;
+  $('screen').hidden = ['zones', 'evidence', 'quality'].includes(tab);
+  if ($('screen').hidden) return;
   const s = D?.screens?.[tab];
   if (!s || s.error) return $('screen').replaceChildren(el('div', 'card unread', s?.error || 'Screen not built: unread.'));
   const out = [], item = (x, id) => x && out.push(card(x, x.manual?.stale_days || 5, id || x.id));
@@ -337,12 +362,12 @@ function renderScreen() {
   if (tab === 'crypto') {
     out.push(el('h3', '', 'Top 10'), el('div', 'mut', s.attribution || ''), el('div', '', (s.links || []).map(link)));
     if (s.top10?.length) out.push(
-      table(['Coin', 'Market cap USD', '24h volume USD', 'Vol/cap', '24h %', '7d %'], s.top10.map(c => [c.symbol || c.name, c.market_cap, c.volume_24h, c.vol_mcap, c.change_24h, c.change_7d])),
+      table(['Coin', 'Market cap USD', '24h volume USD', 'Vol/cap', '24h %', '7d %'], s.top10.map(c => [c.symbol || c.name, c.market_cap ?? c.display, c.volume_24h ?? c.display, c.vol_mcap, c.change_24h, c.change_7d])),
       el('div', 'mut', `Source: ${s.top10[0].source || 'CoinGecko'}. As of ${s.top10[0].as_of || 'unknown'}.`));
     else out.push(el('div', 'card unread', 'Top 10 unread.'));
     (s.global || []).forEach(x => item(x));
     out.push(el('h3', '', 'Funding per venue (% per 8h)'));
-    if (s.venues?.length) out.push(table(['Venue', 'Rate', 'Annualised %', 'Predicted', 'OI USD', 'Status', 'As of'], s.venues.map(v => [v.venue, v.display || v.rate, v.annualised, v.predicted, v.oi_usd, v.status, v.as_of])));
+    if (s.venues?.length) out.push(table(['Venue', 'Rate', 'Annualised %', 'Predicted', 'OI USD', 'Status', 'As of'], s.venues.map(v => [v.venue, v.display || v.rate, v.display || v.annualised, v.display || v.predicted, v.display || v.oi_usd, v.status, v.as_of])));
     else out.push(el('div', 'card unread', 'Venue funding unread.'));
     // Funding and basis share manual ids with their voting inputs.
     item(s.funding, 'funding');
@@ -360,7 +385,7 @@ function renderScreen() {
   } else {
     if (s.curve) out.push(el('div', 'card',
       row('Curve', fmt(s.curve.tag)),
-      row('Cut pricing', `${fmt(s.cut_pricing?.reading)} (${fmt(s.cut_pricing?.value_bp)} bp)`),
+      row('Cut pricing', `${fmt(s.cut_pricing?.reading)} (${s.cut_pricing?.display || fmt(s.cut_pricing?.value_bp) + ' bp'})`),
       row('60d BTC vs 2-year changes', fmt(s.corr_btc_2y_60d)),
       el('div', 'mut', `As of ${s.curve.as_of || 'unknown'}. Source: ${s.curve.source || 'not reported'}. ${s.curve.note} ${s.cut_pricing?.note || ''}`),
       tag('provisional')));
@@ -411,7 +436,7 @@ function renderEvidence() {
   const f = D?.forward_log || {}, m = f.matured || {};
   const known = f.days != null || f.matured != null;
   $('evidence').replaceChildren(el('div', 'card',
-    HZ.map(h => row(h[1], verdictFor(h).v.badge || 'Unvalidated')),
+    HZ.map(h => { const { v } = verdictFor(h); return el('div', '', row(h[1], v.badge || 'Unvalidated'), v.validation_note && el('div', 'mut', v.validation_note)); }),
     row('Forward log days', fmt(f.days)),
     ['1d', '7d', '14d', '28d'].map(k => row('Matured ' + k, fmt(m[k] ?? f['matured_' + k]))),
     !known && Object.entries(f).map(([k, v]) => row(k.replaceAll('_', ' '), fmt(v), 'mut')),
@@ -427,7 +452,8 @@ function renderQuality() {
     const age = (Date.now() - Date.parse(s.last_success)) / 36e5;
     return el('div', 'card', el('b', '', s.source || s.name || 'source'), ' ', !(age <= 24) && tag('no success in 24h', 'stale'),
       row('Last success', s.last_success || 'unread'), row('Age (hours)', Number.isFinite(age) ? fmt(age) : 'unread'),
-      row('Errors 24h', fmt(s.errors_24h ?? s.errors)), row('Fallback', fmt(s.fallback)), el('div', 'mut', s.notes ? fmt(s.notes) : ''));
+      row('Errors 24h', fmt(s.errors_24h ?? s.errors)), row('Fallback', typeof s.fallback === 'string' && s.fallback !== 'unread' ? s.fallback : 'none'),
+      el('div', 'mut', [].concat(s.notes || []).join('; ')), s.attribution && el('div', 'mut', s.attribution));
   }) : [el('div', 'card unread', 'Quality data unread.')]));
 }
 
