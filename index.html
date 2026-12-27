@@ -39,6 +39,7 @@ td:first-child,th:first-child{position:sticky;left:0;background:var(--card);text
 <main>
 <h1>BTCUSD Signal Terminal</h1>
 <p class="mut">Bias with an evidence level. Not a trade signal or financial advice.</p>
+<div id="alerts"></div>
 <div id="banner" class="card" role="status">Page not started. If this stays, engine.js failed to load or the browser is too old.</div>
 <div class="card"><div class="row"><span id="pair">BTC/USDT, display only</span><b id="tick">unread</b></div></div>
 <section id="verdicts"></section>
@@ -90,7 +91,7 @@ const $ = id => document.getElementById(id);
 function el(tag, cls, ...kids) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
-  e.append(...kids.flat().filter(k => k != null && k !== false && k !== '').map(k => k instanceof Node ? k : String(k)));
+  e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== '').map(k => k instanceof Node ? k : String(k)));
   return e;
 }
 const row = (a, b, cls) => el('div', 'row ' + (cls || ''), el('span', '', a), el('span', '', b));
@@ -270,13 +271,31 @@ function renderTheory() {
   const t = D?.theory;
   if (!t) return $('theory').replaceChildren(el('h2', '', 'Theoretical bias'), el('div', 'card mut', 'Not in this snapshot yet. It appears after the next fetch run.'));
   $('theory').replaceChildren(el('h2', '', 'Theoretical bias'),
+    el('div', 'mut', 'Sensitivity and contributions below.'),
     el('div', 'card', TTAG(), el('div', 'big', t.label), row('Composite', signed(t.composite)),
       row('Read weight', share(t.readWeight)), row('Coverage', `${t.contributions.length} of ${t.contributions.length + t.missing.length} signals`),
       el('div', 'mut', 'Flips short term: ' + (t.flip?.shortTerm ?? '—')), el('div', 'mut', 'Flips medium term: ' + (t.flip?.mediumTerm ?? '—')),
       el('div', 'mut', t.disclaimer),
-      el('details', '', el('summary', '', `Contributions, and ${t.missing.length} missing`),
-        table(['Signal', 'Score', 'Weight', 'Adds'], t.contributions.map(c => [c.id + (c.note ? ' (manual)' : ''), c.score, c.weight, signed(c.contribution)])),
-        t.missing.map(m => el('div', 'mut', `${m.id}: ${m.reason}`)))));
+      Object.assign(el('details', '', el('summary', '', `Contributions (${t.contributions.length}) and missing (${t.missing.length})`),
+        table(['Signal', 'Score', 'Weight', 'Adds', 'Status'], t.contributions.map(c => [c.id + (c.note ? ' (manual)' : ''), c.score, c.weight, signed(c.contribution), c.status || 'ok'])),
+        el('h3', '', 'Missing'),
+        t.missing.length ? table(['Signal', 'Reason'], t.missing.map(m => [m.id, m.reason])) : el('div', 'mut', 'None')), { open: true }),
+      t.sensitivity && [el('h3', '', 'Sensitivity'),
+        table(['Signal', 'From', 'To', 'Composite', 'Label'], [['baseline', '—', '—', signed(t.sensitivity.baseline.composite), t.sensitivity.baseline.label],
+          ...t.sensitivity.scenarios.map(s => [s.id, s.from, s.to, signed(s.composite), s.label])]),
+        el('div', 'mut', 'One-at-a-time sensitivity with other signals unchanged.')]));
+}
+function renderAlerts() {
+  const a = D?.alerts, key = (a?.items || []).map(i => i.id).join();
+  let gone = null;
+  try { gone = sessionStorage.getItem('alerts'); } catch {}
+  if (!a?.items?.length || gone === key) return $('alerts').replaceChildren();
+  const close = el('button', '', 'Dismiss');
+  close.onclick = () => { try { sessionStorage.setItem('alerts', key); } catch {} $('alerts').replaceChildren(); };
+  const box = el('div', 'card', a.items.map(i => el('div', '', `${i.id}: ${i.message} (${fmt(i.value)})`)),
+    el('div', 'mut', NOTE), close);
+  box.style.borderLeft = `8px solid var(${a.level === 'danger' ? '--bad' : a.level === 'warn' ? '--mid' : '--mut'})`;
+  $('alerts').replaceChildren(box);
 }
 const minsUTC = () => { const d = new Date(); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 const pkt = hm => hm.replace(/(\d\d):(\d\d)/g, (_, h, m) => String((+h + 5) % 24).padStart(2, '0') + ':' + m);
@@ -304,6 +323,7 @@ function nextWindow() {
   const d = ((m < 420 ? 420 : m < 810 ? 810 : 1860) - m);
   return `Next entry window in ${Math.floor(d / 60)} h ${d % 60} min`;
 }
+const WHY = { trend: 'Regime score against plan direction', edge: 'Distance to entry zone, limit 0.25 ATR', session: 'Current UTC clock', funding: 'Squeeze or crowding check', oi: 'Open interest change against price', macro: 'VIX and dollar scores combined', data: 'Price, ATR and direction' };
 function renderPlan() {
   const p = D?.dayPlan, head = el('h2', '', 'Day-trade plan (theoretical)');
   if (!p) return $('plan').replaceChildren(head, el('div', 'card mut', 'No plan in this snapshot yet.'));
@@ -319,8 +339,9 @@ function renderPlan() {
       row('Stop loss', usd(p.sl)), el('div', 'mut', `${p.slReason}. ${p.invalidation}`),
       p.targets.map(t => [row(t.name, `${usd(t.price)} · R:R ${t.rr.toFixed(2)}`), el('div', 'mut', t.reason)])],
     p.atr14 && [row('ATR14 (close-based)', usd(p.atr14)), el('div', 'mut', p.atr_note)],
-    s.list.length > 0 && [el('h3', '', `Checklist ${s.yes}/${s.list.filter(c => c.ok !== null).length}`),
-      s.list.map(c => row(c.label, c.ok === null ? 'unknown' : c.ok ? 'yes' : 'no', c.ok === false ? 'unread' : ''))],
+    s.list.length > 0 && [el('h3', '', 'Checklist'), el('div', '', `${s.list.filter(c => c.ok !== null).length} of ${s.list.length} readable, ${s.yes} yes. Grade ${s.grade}.`),
+      s.list.map(c => [row(c.label, tag(c.ok === null ? 'unknown' : c.ok ? 'yes' : 'no', c.ok === null ? 'aging' : c.ok ? 'ok' : 'unread')),
+        el('div', 'mut', c.ok === null ? 'Input or direction not available' : WHY[c.key] || '')])],
     el('h3', '', 'Sessions'),
     [['Prep', 'prep'], ['London entry', 'london'], ['New York entry', 'newYork'], ['Manage only', 'manage']].map(([a, k]) => row(a, `${p.sessions[k]} UTC (${pkt(p.sessions[k])} PKT)`)),
     row('Flat by', `${p.sessions.flatBy} UTC (${pkt(p.sessions.flatBy)} PKT)`),
@@ -548,7 +569,7 @@ function renderQuality() {
 }
 
 function render() {
-  for (const fn of [renderVerdicts, renderTheory, renderPlan, renderLayers, renderScreen, renderZones, renderEvidence, renderQuality]) {
+  for (const fn of [renderAlerts, renderVerdicts, renderTheory, renderPlan, renderLayers, renderScreen, renderZones, renderEvidence, renderQuality]) {
     try { fn(); } catch (e) { console.error(e); $('banner').textContent = 'Part of the page could not be shown.'; $('banner').hidden = false; }
   }
   for (const [key, , days, unit] of PASTE) if ($(key + 'Confirm').hidden) $(key + 'Out').textContent = pasteText(sums(key, days), unit);
