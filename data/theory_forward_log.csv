@@ -1,2 +1,2 @@
-date,theory_label,theory_composite,read_weight,direction,grade,state,entry_low,entry_high,sl,tp1,tp2,tp3
-2026-12-27,Neutral,0.135294,0.8500000000000003,none,C,DO NOT ENTER,,,,,,
+date,theory_label,theory_composite,read_weight,direction,grade,state,entry_low,entry_high,sl,tp1,tp2,tp3,theory_neutral_flag,sensitivity_funding_p2_label,sensitivity_funding_m2_label,sensitivity_regime_p2_label,sensitivity_regime_m2_label
+2026-12-27,Neutral,0.135294,0.8500000000000003,none,C,DO NOT ENTER,,,,,,,,,,,
