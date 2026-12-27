@@ -42,6 +42,7 @@ td:first-child,th:first-child{position:sticky;left:0;background:var(--card);text
 <div id="banner" class="card" role="status">Page not started. If this stays, engine.js failed to load or the browser is too old.</div>
 <div class="card"><div class="row"><span id="pair">BTC/USDT, display only</span><b id="tick">unread</b></div></div>
 <section id="verdicts"></section>
+<section id="theory"></section><section id="plan"></section>
 <h2>Layers</h2><nav id="horizons"></nav><section id="layers"></section>
 <h2>Screens</h2><nav id="tabs"></nav><section id="screen"></section>
 <section id="evidence" hidden></section><section id="quality" hidden></section>
@@ -247,7 +248,7 @@ function renderVerdicts() {
     return el('div', 'card' + (i ? '' : ' primary'),
       el('div', 'mut', h[1] + (i ? '' : ' (primary)')),
       el('div', 'big', v.label || 'No read'),
-      tag(v.badge || 'Unvalidated'), old && tag('stale'),
+      tag('VALIDATED GATE', 'mut'), tag(v.badge || 'Unvalidated'), old && tag('stale'),
       v.pending && el('div', 'mut', 'Pending: ' + fmt(v.candidate ?? v.pending)),
       row('Composite', v.composite == null ? '—' : fmt(v.composite)), row('Coverage', typeof v.coverage === 'number' && v.coverage <= 1 ? Math.round(v.coverage * 100) + '%' : fmt(v.coverage)), row('Confidence', v.confidence == null ? '—' : typeof v.confidence === 'object' ? `${v.confidence.level ?? '—'} (${v.confidence.value ?? '—'})` : fmt(v.confidence)), row('Agreement', share(v.agreement)),
       el('div', 'mut', 'Invalidation: ' + fmt(v.invalidation)),
@@ -257,6 +258,76 @@ function renderVerdicts() {
       el('div', 'mut', 'Generated: ' + (D?.generated_at || 'unread')),
       spark(h[3]));
   }));
+}
+
+// ---------- theoretical layer ----------
+let live = null;
+const NOTE = 'Theoretical, unproven. Not a trade signal or financial advice.';
+const TTAG = () => tag('THEORETICAL — UNPROVEN', 'provisional');
+const usd = v => typeof v === 'number' ? Math.round(v).toLocaleString('en-US') : '—';
+const signed = v => typeof v === 'number' ? (v > 0 ? '+' : '') + v.toFixed(3) : '—';
+function renderTheory() {
+  const t = D?.theory;
+  if (!t) return $('theory').replaceChildren(el('h2', '', 'Theoretical bias'), el('div', 'card mut', 'Not in this snapshot yet. It appears after the next fetch run.'));
+  $('theory').replaceChildren(el('h2', '', 'Theoretical bias'),
+    el('div', 'card', TTAG(), el('div', 'big', t.label), row('Composite', signed(t.composite)),
+      row('Read weight', share(t.readWeight)), row('Coverage', `${t.contributions.length} of ${t.contributions.length + t.missing.length} signals`),
+      el('div', 'mut', 'Flips short term: ' + (t.flip?.shortTerm ?? '—')), el('div', 'mut', 'Flips medium term: ' + (t.flip?.mediumTerm ?? '—')),
+      el('div', 'mut', t.disclaimer),
+      el('details', '', el('summary', '', `Contributions, and ${t.missing.length} missing`),
+        table(['Signal', 'Score', 'Weight', 'Adds'], t.contributions.map(c => [c.id + (c.note ? ' (manual)' : ''), c.score, c.weight, signed(c.contribution)])),
+        t.missing.map(m => el('div', 'mut', `${m.id}: ${m.reason}`)))));
+}
+const minsUTC = () => { const d = new Date(); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const pkt = hm => hm.replace(/(\d\d):(\d\d)/g, (_, h, m) => String((+h + 5) % 24).padStart(2, '0') + ':' + m);
+// Re-checks price, session and staleness against the clock; other items stay as in the snapshot.
+function liveState(p) {
+  const dir = p.direction === 'short' ? -1 : p.direction === 'long' ? 1 : 0, m = minsUTC();
+  const session = (m >= 420 && m < 600) || (m >= 810 && m < 960), weekend = [0, 6].includes(new Date().getUTCDay());
+  const fresh = live && Date.now() - live.t < 6e4, price = fresh ? live.p : p.price;
+  const edge = dir ? Math.max(p.entry[0] - price, price - p.entry[1], 0) : null;
+  const list = (p.checklist || []).map(c => ({ ...c, ok: c.key === 'session' ? session : c.key === 'edge' && dir ? edge <= .25 * p.atr14 : c.ok }));
+  const blocks = (p.blocks || []).filter(b => !['session', 'midrange', 'stale', 'invalid'].includes(b.code)).map(b => b.reason);
+  if (!p.unread) {
+    if (!session) blocks.push('Outside entry windows (no new entries)');
+    if (dir && edge > .5 * p.atr14 && Math.abs(price - (dir < 0 ? p.levels.l24 : p.levels.h24)) > .5 * p.atr14) blocks.push('Price is mid-range');
+    if (dir && (price - p.sl) * dir <= 0) blocks.push('Price is beyond the stop');
+    if (!(Date.now() - Date.parse(D.generated_at) <= 36e5) || (!fresh && !(Date.now() - Date.parse(p.price_at) <= 36e5))) blocks.push('Plan or price is over 1 hour old');
+  }
+  const yes = list.filter(c => c.ok === true).length, is = k => list.find(c => c.key === k)?.ok === true;
+  const grade = !blocks.length && is('trend') && is('edge') ? (yes >= 5 && is('session') ? 'A' : 'B') : 'C';
+  return { price, fresh, list, blocks, yes, grade, weekend, state: blocks.length ? 'DO NOT ENTER' : edge === 0 && grade !== 'C' && !weekend ? 'ENTER' : 'WAIT' };
+}
+function nextWindow() {
+  const m = minsUTC();
+  if ((m >= 420 && m < 600) || (m >= 810 && m < 960)) return `Entry window open, ${(m < 600 ? 600 : 960) - m} min left`;
+  const d = ((m < 420 ? 420 : m < 810 ? 810 : 1860) - m);
+  return `Next entry window in ${Math.floor(d / 60)} h ${d % 60} min`;
+}
+function renderPlan() {
+  const p = D?.dayPlan, head = el('h2', '', 'Day-trade plan (theoretical)');
+  if (!p) return $('plan').replaceChildren(head, el('div', 'card mut', 'No plan in this snapshot yet.'));
+  const s = liveState(p), n = D.theory_log?.rows;
+  $('plan').replaceChildren(head, el('div', 'card', TTAG(),
+    el('div', 'big ' + (s.state === 'ENTER' ? 'ok' : s.state === 'WAIT' ? 'aging' : 'unread'), s.state === 'ENTER' ? 'ENTER (theoretical)' : s.state),
+    row('Direction', { short: 'Short', long: 'Long', none: 'None' }[p.direction]), row('Grade', s.grade),
+    row(s.fresh ? 'Live price' : 'Snapshot price', usd(s.price)),
+    p.unread && el('div', 'unread', 'Plan unread: ' + p.reason),
+    s.blocks.map(b => el('div', 'unread', 'Block: ' + b)),
+    s.weekend && el('div', 'aging', 'Weekend: thin liquidity. Reduce size; waiting is preferred.'),
+    p.entry && [row('Entry zone', `${usd(p.entry[0])} – ${usd(p.entry[1])}`), el('div', 'mut', p.entryReason),
+      row('Stop loss', usd(p.sl)), el('div', 'mut', `${p.slReason}. ${p.invalidation}`),
+      p.targets.map(t => [row(t.name, `${usd(t.price)} · R:R ${t.rr.toFixed(2)}`), el('div', 'mut', t.reason)])],
+    p.atr14 && [row('ATR14 (close-based)', usd(p.atr14)), el('div', 'mut', p.atr_note)],
+    s.list.length > 0 && [el('h3', '', `Checklist ${s.yes}/${s.list.filter(c => c.ok !== null).length}`),
+      s.list.map(c => row(c.label, c.ok === null ? 'unknown' : c.ok ? 'yes' : 'no', c.ok === false ? 'unread' : ''))],
+    el('h3', '', 'Sessions'),
+    [['Prep', 'prep'], ['London entry', 'london'], ['New York entry', 'newYork'], ['Manage only', 'manage']].map(([a, k]) => row(a, `${p.sessions[k]} UTC (${pkt(p.sessions[k])} PKT)`)),
+    row('Flat by', `${p.sessions.flatBy} UTC (${pkt(p.sessions.flatBy)} PKT)`),
+    el('div', '', nextWindow()),
+    el('div', 'mut', 'Prep: mark levels. Manage: no new entries. Close everything by the flat time.'),
+    el('div', 'mut', n == null ? 'Theory log starts at the next daily snapshot.' : `data/theory_forward_log.csv: ${n} rows`),
+    el('div', 'mut', NOTE)));
 }
 
 // ---------- cards ----------
@@ -477,7 +548,7 @@ function renderQuality() {
 }
 
 function render() {
-  for (const fn of [renderVerdicts, renderLayers, renderScreen, renderZones, renderEvidence, renderQuality]) {
+  for (const fn of [renderVerdicts, renderTheory, renderPlan, renderLayers, renderScreen, renderZones, renderEvidence, renderQuality]) {
     try { fn(); } catch (e) { console.error(e); $('banner').textContent = 'Part of the page could not be shown.'; $('banner').hidden = false; }
   }
   for (const [key, , days, unit] of PASTE) if ($(key + 'Confirm').hidden) $(key + 'Out').textContent = pasteText(sums(key, days), unit);
@@ -503,6 +574,7 @@ async function load() {
 let lastTick = 0;
 function show(price, pair) {
   if (!(price > 0)) return;
+  live = { p: price, t: Date.now() };
   $('tick').textContent = fmt(price);
   $('pair').textContent = pair + ', display only';
 }
@@ -534,6 +606,7 @@ async function poll() {
 render(); load(); socket(); poll();
 setInterval(load, 3e5);
 setInterval(poll, 15000);
+setInterval(() => { try { renderPlan(); } catch (e) { console.error(e); } }, 15000);
 addEventListener('online', load);
 addEventListener('offline', render);
 </script>
