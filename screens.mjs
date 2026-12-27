@@ -3,7 +3,7 @@
 // Inputs: data.series (metadata, derivedOnly flag), data.history, data.raw (levels, never serialised),
 // data.screensRaw.crypto (market table; venues and liquidationSplit are non-enumerable).
 // Licence hiding (3.5) follows series[id].derivedOnly only, never a source-name list.
-import { CONFIG } from './engine.js';
+import { CONFIG, scoreSignal } from './engine.js';
 
 const DAY = 864e5, WITHHELD = 'withheld (licence)';
 const fin = x => typeof x === 'number' && Number.isFinite(x);
@@ -99,6 +99,11 @@ export function attachScreens(latest, data, nowMs = Date.now()) {
     latest.screens ??= { crypto: { error }, bonds: { error }, fx: { error }, stocks: { error } };
     latest.zones ??= { error };
   }
+  const t = fin(nowMs) ? nowMs : Date.now();
+  try { latest.theory = theory(latest, data || {}, t); }
+  catch (e) { latest.theory = { label: 'No read', composite: null, readWeight: 0, totalWeight: 1, contributions: [], missing: [{ id: 'all', reason: e.message }], tag: TAG, disclaimer: DISC }; }
+  try { latest.dayPlan = dayPlan(latest, data || {}, t); }
+  catch (e) { latest.dayPlan = unreadPlan(`not built: ${e.message}`); }
   return latest;
 }
 
@@ -461,4 +466,116 @@ function build(latest, data, now) {
   } catch (e) {
     latest.zones = { error: `not built: ${e.message}` };
   }
+}
+
+// ---------- theoretical layer: never read by, or written into, the validated verdicts ----------
+const TAG = 'THEORETICAL — UNPROVEN';
+const DISC = 'Theoretical weighting, unproven. Validated gate is still No read. Not a trade signal or financial advice.';
+const WEIGHTS = { regime: .22, funding: .14, fng: .09, dxy: .09, dgs2: .07, dfii10: .04, hy_oas: .04, vix: .04, equity_trend: .06, netliq: .06, stablecoins: .02, mvrv: .02, mayer: .02, puell: .02, oi_price: .04, basis: .03 };
+const BANDS = ['>= +0.45 Strong bullish', '+0.15 to < +0.45 Bullish', '> -0.15 to < +0.15 Neutral', '> -0.45 to -0.15 Bearish', '<= -0.45 Strong bearish'];
+
+function theory(latest, data, now) {
+  // theoryScores = ungated engine scores from fetcher.mjs.
+  const src = data.theoryScores ?? latest.signals_by_horizon?.daily ?? latest.signals ?? {};
+  const read = [], missing = [];
+  for (const [id, weight] of Object.entries(WEIGHTS)) {
+    let s = src[id];
+    if (!s && data.theoryInputs?.[id]) s = scoreSignal(id, data.theoryInputs[id]);
+    if (s && fin(s.score) && !['unread', 'context', 'stale'].includes(s.status)) read.push({ id, score: s.score, weight, status: s.status, note: s.manual ? 'manual' : '' });
+    else missing.push({ id, reason: s?.data_reason || s?.reason || 'not provided' });
+  }
+  const readWeight = read.reduce((a, c) => a + c.weight, 0);
+  // Scores run -2..+2; halve to match the -1..+1 composite of §5.2.
+  for (const c of read) c.contribution = c.weight * c.score / 2 / readWeight;
+  const C = readWeight >= .5 - 1e-9 ? Math.round(read.reduce((a, c) => a + c.contribution, 0) * 1e6) / 1e6 : null;
+  const label = C == null ? 'No read' : C >= .45 ? 'Strong bullish' : C >= .15 ? 'Bullish' : C > -.15 ? 'Neutral' : C > -.45 ? 'Bearish' : 'Strong bearish';
+  return {
+    label, composite: C, readWeight, totalWeight: 1, bands: BANDS, contributions: read, missing, tag: TAG, disclaimer: DISC,
+    flip: {
+      shortTerm: 'A 1h close beyond the plan stop, a reclaim of the entry zone against the bias, or a funding spike.',
+      mediumTerm: 'Price crossing and holding the other side of the 200-day and 200-week SMA, or a regime flip.'
+    },
+    generated_at: latest.generated_at ?? new Date(now).toISOString()
+  };
+}
+
+const SESSIONS = { prep: '06:30–07:00', london: '07:00–10:00', newYork: '13:30–16:00', manage: '16:00–20:00', flatBy: '20:00' };
+const unreadPlan = reason => ({ tag: TAG, direction: 'none', state: 'DO NOT ENTER', grade: 'C', unread: true, reason, checklist: [], blocks: [{ code: 'unread', reason }], targets: [], sessions: SESSIONS });
+
+function dayPlan(latest, data, now) {
+  const raw = data.raw || {}, S = data.series || {};
+  const ok = id => S[id] && !['unread', 'stale'].includes(S[id].status);
+  const bars = id => (ok(id) && Array.isArray(raw[id]) ? raw[id] : [])
+    .map(r => ({ v: num(r.v), t: new Date(r.t ?? r.d).getTime() })).filter(r => r.v > 0 && r.t <= now).sort((a, b) => a.t - b.t);
+  const daily = bars('btc_close'), intra = bars('btc');
+  if (daily.length < 15) return unreadPlan('fewer than 15 daily closes for ATR14');
+  const last15 = daily.slice(-15);
+  if (last15[14].t - last15[0].t > 16 * DAY) return unreadPlan('gaps in daily closes');
+  // Sources supply closes only, so this is a close-to-close range: narrower than a true ATR.
+  const atr = mean(last15.slice(1).map((r, i) => Math.abs(r.v - last15[i].v)));
+  const tick = intra.at(-1), price = (tick ?? daily.at(-1)).v, priceAt = (tick ?? daily.at(-1)).t;
+  if (!(atr > 0)) return unreadPlan('ATR14 is zero');
+  const day = intra.filter(r => r.t > now - DAY).map(r => r.v);
+  const d24 = day.length >= 80 ? day : [...daily.slice(-2).map(r => r.v), ...day, price];
+  const d7 = [...daily.slice(-7).map(r => r.v), ...d24];
+  const h24 = Math.max(...d24), l24 = Math.min(...d24), h7 = Math.max(...d7), l7 = Math.min(...d7);
+  const from = day.length >= 80 ? '15m closes' : 'daily closes';
+  const label = latest.theory.label;
+  const dir = label.includes('Bearish') || label.includes('bearish') ? -1 : label.includes('Bullish') || label.includes('bullish') ? 1 : 0;
+  const base = { tag: TAG, direction: dir < 0 ? 'short' : dir > 0 ? 'long' : 'none', price, price_at: new Date(priceAt).toISOString(), atr14: atr, atr_note: 'ATR14 from daily closes only (no highs/lows): likely narrower than true ATR, so stops may be too tight.', levels: { h24, l24, h7, l7, from }, sessions: SESSIONS, generated_at: latest.generated_at };
+
+  const score = id => latest.theory.contributions.find(c => c.id === id)?.score;
+  const funding = ok('funding') ? num(raw.funding?.at(-1)?.v) : NaN;
+  const oi = ok('oi') && fin(S.oi.change_24h_pct) ? S.oi.change_24h_pct : null;
+  const prior = intra.filter(r => r.t <= now - DAY).at(-1)?.v;
+  const dp = prior ? pct(price, prior) : null;
+  const squeeze = fin(funding) && (dir < 0 ? funding <= -.03 : dir > 0 && funding >= .05);
+
+  let entry = null, sl = null, targets = [], edge = null;
+  if (dir) {
+    const edgeLevel = dir < 0 ? h24 : l24;
+    entry = dir < 0 ? [edgeLevel - .15 * atr, edgeLevel + .1 * atr] : [edgeLevel - .1 * atr, edgeLevel + .15 * atr];
+    const ref = price >= entry[0] && price <= entry[1] ? price : (entry[0] + entry[1]) / 2;
+    sl = dir < 0 ? Math.max(entry[1] + .5 * atr, h24 + .5 * atr, ref + atr) : Math.min(entry[0] - .5 * atr, l24 - .5 * atr, ref - atr);
+    const beyond = (a, b) => dir < 0 ? a < b : a > b;
+    const round = (x, step) => dir < 0 ? (Math.ceil(x / step) - 1) * step : (Math.floor(x / step) + 1) * step;
+    let prev = dir < 0 ? entry[0] : entry[1];
+    for (const [name, level, why, step] of [['TP1', dir < 0 ? l24 : h24, `24h ${dir < 0 ? 'low' : 'high'}`, 500], ['TP2', dir < 0 ? l7 : h7, `7d ${dir < 0 ? 'low' : 'high'}`, 500], ['TP3', NaN, '', 1000]]) {
+      const use = beyond(level, prev);
+      prev = use ? level : round(prev, step);
+      targets.push({ name, price: prev, reason: use ? why : `round ${step} level`, rr: Math.abs(prev - ref) / Math.abs(ref - sl) });
+    }
+    edge = Math.max(entry[0] - price, price - entry[1], 0);
+    base.entryReason = `around the 24h ${dir < 0 ? 'high' : 'low'} (${from})`;
+    base.slReason = `0.5 ATR beyond the zone and 24h extreme, at least 1 ATR from entry`;
+  }
+
+  const utcNow = new Date(now), mins = utcNow.getUTCHours() * 60 + utcNow.getUTCMinutes();
+  const session = (mins >= 420 && mins < 600) || (mins >= 810 && mins < 960);
+  const weekend = [0, 6].includes(utcNow.getUTCDay());
+  const macro = [score('vix'), score('dxy')].filter(fin);
+  const check = (key, text, v) => ({ key, label: text, ok: v });
+  const checklist = [
+    check('trend', 'Regime agrees with direction', dir && fin(score('regime')) ? score('regime') * dir > 0 : null),
+    check('edge', 'Price at the entry edge (within 0.25 ATR)', edge == null ? null : edge <= .25 * atr),
+    check('session', 'London or New York entry window', session),
+    check('funding', 'Funding compatible', dir && fin(funding) ? !squeeze : null),
+    check('oi', 'Open interest not strongly opposite', !dir || oi == null || dp == null ? null : !(oi > 5 && dp * dir < -1)),
+    check('macro', 'VIX and dollar not opposing', dir && macro.length ? macro.reduce((a, x) => a + x, 0) * dir >= 0 : null),
+    check('data', 'Price, ATR and bias complete', !!dir)
+  ];
+  const blocks = [], block = (code, reason) => blocks.push({ code, reason });
+  if (!dir) block('theory', `Theory label is ${label}`);
+  const opposite = dir < 0 ? l24 : h24;
+  if (dir && edge > .5 * atr && Math.abs(price - opposite) > .5 * atr) block('midrange', 'Price is mid-range');
+  if (squeeze) block('funding', dir < 0 ? 'Funding <= -0.03%: short squeeze risk' : 'Funding >= +0.05%: longs crowded');
+  if (!session) block('session', 'Outside entry windows (no new entries)');
+  if (!tick || now - priceAt > 36e5) block('stale', 'No price from the last hour');
+  if (dir && (price - sl) * dir <= 0) block('invalid', 'Price is beyond the stop');
+
+  const yes = checklist.filter(c => c.ok === true).length, readable = checklist.filter(c => c.ok !== null).length;
+  const is = k => checklist.find(c => c.key === k).ok === true;
+  const grade = !blocks.length && is('trend') && is('edge') ? (yes >= 5 && is('session') ? 'A' : 'B') : 'C';
+  const state = blocks.length ? 'DO NOT ENTER' : edge === 0 && grade !== 'C' && !weekend ? 'ENTER' : 'WAIT';
+  return { ...base, entry, sl, targets, invalidation: dir ? `1h close ${dir < 0 ? 'above' : 'below'} the stop invalidates.` : null, checklist, met: yes, readable, blocks, caution: weekend ? 'Weekend: thin liquidity. Reduce size; waiting is preferred.' : null, grade, state };
 }
