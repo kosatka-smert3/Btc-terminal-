@@ -43,6 +43,7 @@ jobs:
           git add data/history.csv data/forward_log.csv
           if [ -f data/funding_daily.json ]; then git add data/funding_daily.json; fi
           if [ -f data/theory_forward_log.csv ]; then git add data/theory_forward_log.csv; fi
+          if [ -f data/theory_validation.json ]; then git add data/theory_validation.json; fi
           if ! git diff --cached --quiet; then
             git commit -m "data: daily log $(date -u +%F)"
             git pull --rebase
@@ -59,6 +60,9 @@ jobs:
             echo '<!doctype html><meta charset="utf-8"><title>BTC terminal</title><p>Page not built yet. <a href="data/latest.json">latest.json</a></p>' > _site/index.html
           fi
           cp data/latest.json _site/data/
+          for f in data/theory_validation.json data/theory_forward_log.csv; do
+            if [ -f "$f" ]; then cp "$f" _site/data/; fi
+          done
 
       - uses: actions/upload-pages-artifact@v3
         with:
