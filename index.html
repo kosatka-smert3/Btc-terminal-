@@ -624,6 +624,78 @@ async function poll() {
   }
 }
 
+// ---------- Theory tab ----------
+{
+  const box = el('section', '');
+  $('quality').after(box);
+  let files = null, at = 0;
+  const get = async (path, type) => { try { const r = await fetch(path, { cache: 'no-store' }); return r.ok ? await r[type]() : null; } catch { return null; } };
+  const csv = text => {
+    const [head, ...lines] = (text || '').trim().split(/\r?\n/).map(l => l.split(','));
+    return lines.map(l => Object.fromEntries(head.map((k, i) => [k, (l[i] || '').replaceAll('"', '')])));
+  };
+  const ranks = a => a.map(v => a.filter(x => x < v).length + (a.filter(x => x === v).length - 1) / 2);
+  const spearman = (x, y) => {
+    const a = ranks(x), b = ranks(y), m = (a.length - 1) / 2;
+    let top = 0, aa = 0, bb = 0;
+    a.forEach((v, i) => { top += (v - m) * (b[i] - m); aa += (v - m) ** 2; bb += (b[i] - m) ** 2; });
+    return aa && bb ? top / Math.sqrt(aa * bb) : null;
+  };
+  const after = (d, k) => new Date(Date.parse(d) + k * 864e5).toISOString().slice(0, 10);
+  // Same timing as the backtest: enter at the next day's close, exit h days later.
+  const running = (rows, price, h) => {
+    const p = rows.filter(r => r.theory_composite !== '').map(r => ({ s: Number(r.theory_composite), a: price.get(after(r.date, 1)), b: price.get(after(r.date, 1 + h)) }))
+      .filter(v => v.a > 0 && v.b > 0).map(v => ({ s: v.s, r: Math.log(v.b / v.a) }));
+    if (p.length < 10) return [h + 'd', p.length, 'too few', '—', '—'];
+    const dir = p.filter(v => v.s !== 0), share1 = a => a.filter(Boolean).length / a.length;
+    const up = share1(p.map(v => v.r > 0)), long = share1(dir.map(v => v.s > 0));
+    return [h + 'd', p.length, signed(spearman(p.map(v => v.s), p.map(v => v.r))),
+      dir.length ? share(share1(dir.map(v => v.r * v.s > 0))) : '—', dir.length ? share(up * long + (1 - up) * (1 - long)) : '—'];
+  };
+  const draw = () => {
+    const [val, logText, priceText] = files || [];
+    const rows = csv(logText), price = new Map(csv(priceText).map(r => [r.date, Number(r.btc_close)]));
+    const pct = v => v == null ? '—' : share(v);
+    const out = [el('h3', '', 'Theory validation'),
+      el('div', 'card', tag('In-sample, theoretical weights — not out-of-sample, not a proven edge', 'provisional'),
+        val?.horizons ? [
+          table(['Horizon', 'IC', '95% CI', 'Hit rate', 'Base rate', 'Effective n'], Object.entries(val.horizons).map(([k, h]) =>
+            [k, signed(h.ic), h.ciLow == null ? '—' : `${signed(h.ciLow)} to ${signed(h.ciHigh)}`, pct(h.hitRate), pct(h.baseRate), h.effN ?? '—'])),
+          el('div', 'mut', `Config hash: ${val.config_hash}`), el('div', 'mut', `Generated: ${val.generated_at}`)
+        ] : el('div', 'mut', files ? 'Not yet computed.' : 'Loading.'),
+        el('div', 'mut', 'This measures the theory weights on history; it does not make the live bias proven.'),
+        val && Object.assign(el('a', '', 'data/theory_validation.json'), { href: './data/theory_validation.json', target: '_blank', rel: 'noopener' })),
+      el('h3', '', 'Theory forward log')];
+    if (!files) out.push(el('div', 'card mut', 'Loading.'));
+    else if (rows.length < 5) out.push(el('div', 'card mut', `theory log building — ${rows.length} rows so far`));
+    else {
+      const count = l => rows.filter(r => r.theory_label.endsWith(l) || r.theory_label.endsWith(l.toLowerCase())).length;
+      out.push(el('div', 'card', row('Rows', rows.length), row('Dates', `${rows[0].date} to ${rows.at(-1).date}`),
+        ['Bullish', 'Neutral', 'Bearish'].map(l => row(l, count(l)))),
+        table(['Horizon', 'Matured', 'Running IC', 'Hit rate', 'Base rate'], [1, 7, 14, 28].map(h => running(rows, price, h))),
+        el('div', 'mut', 'Overlapping returns on a short log: treat as noise until it has about 90 days.'));
+    }
+    box.replaceChildren(...out);
+  };
+  const base = renderScreen;
+  renderScreen = () => {
+    const on = tab === 'theorytab';
+    base();
+    const b = el('button', '', 'Theory');
+    b.setAttribute('aria-pressed', on);
+    b.onclick = () => { tab = 'theorytab'; render(); };
+    $('tabs').lastElementChild.before(b);
+    box.hidden = !on;
+    if (!on) return;
+    $('screen').hidden = true;
+    draw();
+    if (Date.now() - at < 3e5) return;
+    at = Date.now();
+    Promise.all([get('./data/theory_validation.json', 'json'), get('./data/theory_forward_log.csv', 'text'), get('./data/forward_log.csv', 'text')])
+      .then(r => { files = r; draw(); });
+  };
+}
+
 render(); load(); socket(); poll();
 setInterval(load, 3e5);
 setInterval(poll, 15000);
