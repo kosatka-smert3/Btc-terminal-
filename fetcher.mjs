@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { CONFIG, scoreSignal, computeVerdict } from './engine.js';
 import { fetchAllSources } from './sources.mjs';
 import { PARAMS, HORIZON_SET, configHash, evidenceBadge, forwardLogStats } from './backtest.mjs';
+import { attachScreens } from './screens.mjs';
 
 const DAY = 864e5, HOUR = 36e5;
 const SCHEMA_VERSION = 4;
@@ -341,7 +342,8 @@ export async function run({
       matured: Object.fromEntries(HORIZONS.map(h => [`${h}d`, count(h)])),
     },
   };
-
+  
+   attachScreens(latest, data, Date.now());
   if (!dryRun) {
     await mkdir(dir, { recursive: true });
     if (due) await appendFunding(join(dir, 'funding_daily.json'), data, date);
