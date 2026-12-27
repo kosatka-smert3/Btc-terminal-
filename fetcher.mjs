@@ -431,13 +431,30 @@ export async function run({
     forward_log: forwardLogSummary(rows),
   };
 
+  data.theoryScores = signals; // ungated, theory only
   attachScreens(latest, data, nowMs);
+
+  // Separate theory log. A failure here never blocks the validated files.
+  const theoryPath = join(dir, 'theory_forward_log.csv');
+  const THEORY_HEAD = ['date', 'theory_label', 'theory_composite', 'read_weight', 'direction', 'grade', 'state',
+    'entry_low', 'entry_high', 'sl', 'tp1', 'tp2', 'tp3'];
+  let theoryLog = null;
+  try {
+    theoryLog = await readCsv(theoryPath, THEORY_HEAD);
+    if (due && !parse(theoryLog, THEORY_HEAD).some(r => r.date === date)) {
+      const t = latest.theory ?? {}, p = latest.dayPlan ?? {};
+      theoryLog.push([date, t.label, t.composite, t.readWeight, p.direction, p.grade, p.state, p.entry?.[0],
+        p.entry?.[1], p.sl, ...[0, 1, 2].map(i => p.targets?.[i]?.price)].map(cell).join(','));
+    }
+    latest.theory_log = { path: 'data/theory_forward_log.csv', rows: theoryLog.length - 1 };
+  } catch (e) { console.error(`theory log skipped: ${e.message}`); theoryLog = null; }
   if (!dryRun) {
     await mkdir(dir, { recursive: true });
     if (due) await appendFunding(join(dir, 'funding_daily.json'), data, date);
     await atomicWrite(paths.history, history.join('\n') + '\n');
     await atomicWrite(paths.log, log.join('\n') + '\n');
     await atomicWrite(paths.latest, JSON.stringify(latest));
+    if (theoryLog) await atomicWrite(theoryPath, theoryLog.join('\n') + '\n').catch(e => console.error(e.message));
   }
   return { latest, appended: newLog, history, log };
 }
