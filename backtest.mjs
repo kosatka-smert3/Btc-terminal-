@@ -389,7 +389,7 @@ const blockFor = (h, n) => Math.max(h, Math.ceil(Math.cbrt(n)));
 
 // obs: [{d, s}] = date and score. Return: trade at close D+1, exit h days later.
 // Sub-periods are four equal spans of the whole scored history, so they match on every horizon.
-function evaluate(obsList, priceOn, h) {
+export function evaluate(obsList, priceOn, h) {
   const rows = [];
   for (const { d, s } of obsList) {
     const entry = priceOn.get(addDays(d, PARAMS.executionLagDays));
