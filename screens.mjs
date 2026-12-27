@@ -510,7 +510,7 @@ function build(latest, data, now) {
 // ---------- theoretical layer: never read by, or written into, the validated verdicts ----------
 const TAG = 'THEORETICAL — UNPROVEN';
 const DISC = 'Theoretical weighting, unproven. Validated gate is still No read. Not a trade signal or financial advice.';
-const WEIGHTS = { regime: .22, funding: .14, fng: .09, dxy: .09, dgs2: .07, dfii10: .04, hy_oas: .04, vix: .04, equity_trend: .06, netliq: .06, stablecoins: .02, mvrv: .02, mayer: .02, puell: .02, oi_price: .04, basis: .03 };
+export const WEIGHTS = { regime: .22, funding: .14, fng: .09, dxy: .09, dgs2: .07, dfii10: .04, hy_oas: .04, vix: .04, equity_trend: .06, netliq: .06, stablecoins: .02, mvrv: .02, mayer: .02, puell: .02, oi_price: .04, basis: .03 };
 const BANDS = ['>= +0.45 Strong bullish', '+0.15 to < +0.45 Bullish', '> -0.15 to < +0.15 Neutral', '> -0.45 to -0.15 Bearish', '<= -0.45 Strong bearish'];
 
 function theory(latest, data, now) {
