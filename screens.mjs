@@ -1,14 +1,11 @@
 // screens.mjs: Node 20 ESM, zero dependencies (spec v3.2 §3.5, §6-§10; A-10, A-15 to A-18)
 //
-// INPUT ASSUMPTION: the field names inside sources.mjs output were not supplied.
-// Inputs are found by the aliases below in data.series, history, screensRaw and raw.
-// Accepted shapes: [[date,value]], [{date|time|as_of,value|v|close}], {date:value},
-// {points|history|values|observations:[...]}, or one {value,as_of} record.
-// Anything not matched is unread. See latest.screens.diagnostics after the first run.
+// Inputs: data.series (metadata, derivedOnly flag), data.history, data.raw (levels, never serialised),
+// data.screensRaw.crypto (market table; venues and liquidationSplit are non-enumerable).
+// Licence hiding (3.5) follows series[id].derivedOnly only, never a source-name list.
 import { CONFIG } from './engine.js';
 
 const DAY = 864e5, WITHHELD = 'withheld (licence)';
-const RESTRICTED = /yahoo|s&p|nasdaq|cboe|\bice\b|bofa|blockchain\.com|mempool|kraken|coinbase|hyperliquid|bgeometrics/i;
 const fin = x => typeof x === 'number' && Number.isFinite(x);
 const num = x => (x === null || x === undefined || x === '' || typeof x === 'boolean') ? NaN : Number(x);
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
@@ -112,11 +109,12 @@ function build(latest, data, now) {
   const missing = new Set();
 
   function get(id, o) {
-    const names = [id, ...(o.alias || [])];
+    const names = [...new Set([id, id.toLowerCase(), ...(o.alias || [])])];
+    const hidden = names.some(n => data.series?.[n]?.derivedOnly === true);
     let pts = [], meta = {};
     for (const box of boxes) for (const n of names) {
       const x = box[n];
-      if (x == null) continue;
+      if (x == null || (hidden && box === boxes[1])) continue;
       if (typeof x === 'object' && (x.source || x.status)) meta = { ...x, ...meta };
       const p = toPoints(x), a = p.at(-1), b = pts.at(-1);
       if (a && (!b || a.d > b.d || (a.d === b.d && p.length > pts.length))) pts = p;
@@ -131,7 +129,7 @@ function build(latest, data, now) {
     else if (meta.status === 'stale' || now - Math.min(last.t, now) > (o.stale ?? 5) * DAY) { reason = 'stale'; status = 'stale'; }
     if (!last) missing.add(id);
     if (reason && status !== 'stale') status = 'unread';
-    const hide = o.restricted === 'always' || (source ? RESTRICTED.test(source) : !!o.restricted);
+    const hide = hidden;
     return { id, pts: reason ? [] : pts, last, source, fetched_at: meta.fetched_at ?? null, reason, status, hide, o };
   }
 
@@ -145,6 +143,7 @@ function build(latest, data, now) {
       as_of: last?.d ?? null, fetched_at: s.fetched_at, source: s.source, status: s.status, reason,
       why: o.why || '', links: o.links || [],
       manual: { type: 'number', min: o.range?.[0] ?? null, max: o.range?.[1] ?? null, stale_days: o.stale ?? 5 },
+      ...(hide && derived([s.id, s.id.toLowerCase(), ...(o.alias || [])].map(k => data.series?.[k]).find(Boolean))),
       ...extra
     };
   }
@@ -154,6 +153,9 @@ function build(latest, data, now) {
     reason: value == null ? o.reason || 'not supplied by sources.mjs' : null,
     why: o.why || '', links: o.links || [], manual: o.manual || { type: 'number', stale_days: o.stale ?? 1 }
   });
+  const derived = r => r ? { change: r.change ?? null, percentile: r.percentile ?? null, zscore: r.zscore ?? null, flag: r.flag ?? null } : {};
+  // A restricted value is withheld, not unread.
+  const withheld = (c, r) => ({ ...c, value: null, display: WITHHELD, status: r?.status || 'ok', reason: null, ...derived(r) });
   const context = c => ({ ...c, context_only: true });
 
   // ---------- core series ----------
@@ -186,69 +188,64 @@ function build(latest, data, now) {
 
   // ---------- §6 Crypto ----------
   section('crypto', c => {
-    const coins = sr.top10 ?? sr.markets ?? sr.coins ?? data.raw?.coingecko_markets;
-    c.top10 = (Array.isArray(coins) ? coins : []).filter(Boolean).slice(0, 10).map(x => {
-      const cap = num(x.market_cap), vol = num(x.total_volume ?? x.volume_24h);
-      const n = v => fin(num(v)) ? num(v) : null;
-      return {
-        name: String(x.name ?? x.symbol ?? '?'), symbol: String(x.symbol ?? '').toUpperCase(),
-        market_cap: n(cap), volume_24h: n(vol), vol_mcap: cap > 0 && fin(vol) ? vol / cap : null,
-        change_24h: n(x.price_change_percentage_24h_in_currency ?? x.price_change_percentage_24h),
-        change_7d: n(x.price_change_percentage_7d_in_currency ?? x.change_7d),
-        as_of: x.last_updated ?? x.as_of ?? null, unit: 'USD, %',
-        source: x.source ?? sr.markets_source ?? 'CoinGecko', fetched_at: x.fetched_at ?? sr.fetched_at ?? null
-      };
-    });
+    const sx = data.series || {}, sc = sr.crypto || {}, mk = sc.market || {};
+    const n = v => fin(num(v)) ? num(v) : null;
+    const mHide = !!(sx.market?.derivedOnly || mk.derivedOnly);
+    const mSource = mk.source ?? sx.market?.source ?? null;
+    c.top10 = (mk.top10 || []).slice(0, 10).map(x => ({
+      name: String(x.symbol ?? '?').toUpperCase(), symbol: String(x.symbol ?? '').toUpperCase(),
+      market_cap: mHide ? null : n(x.market_cap), volume_24h: mHide ? null : n(x.volume_24h),
+      vol_mcap: n(x.volume_to_market_cap), change_24h: n(x.change_24h_pct), change_7d: n(x.change_7d_pct),
+      display: mHide ? WITHHELD : null, unit: 'USD, %', as_of: sx.market?.as_of ?? null,
+      source: mSource, fetched_at: sx.market?.fetched_at ?? null
+    }));
     c.top10_status = c.top10.length ? 'ok' : 'unread';
+    c.top10_reason = c.top10.length ? null : sx.market?.reason || 'market source gave no top-10 table';
     c.attribution = 'Market data: CoinGecko (fallback CoinPaprika)';
     c.links = [GECKO, PAPRIKA, L('Coinglass funding', 'https://www.coinglass.com/FundingRate'), L('Coinglass liquidations', 'https://www.coinglass.com/LiquidationData')];
-    const g = sr.global?.data ?? sr.global ?? {};
-    const gm = { links: [GECKO, PAPRIKA], as_of: g.updated_at ? iso(g.updated_at * 1000) : g.as_of, source: g.source, fetched_at: g.fetched_at };
-    c.global = [
-      plain('total_mcap', 'Total market cap', g.total_market_cap?.usd ?? g.market_cap_usd, 'USD', gm),
-      plain('btc_dominance', 'BTC dominance', g.market_cap_percentage?.btc ?? g.bitcoin_dominance_percentage, '%', gm)
-    ];
+    const gm = { links: [GECKO, PAPRIKA], as_of: sx.market?.as_of, source: mSource, fetched_at: sx.market?.fetched_at };
+    const dom = plain('btc_dominance', 'BTC dominance', n(mk.btc_dominance), '%', gm);
+    const cap = plain('total_mcap', 'Total market cap', mHide ? null : n(sx.market?.value), 'USD', gm);
+    c.global = mHide ? [withheld(cap, sx.market), withheld(dom)] : [cap, dom];
 
-    const raw = sr.funding?.venues ?? sr.venues ?? [];
-    const venues = (Array.isArray(raw) ? raw : []).filter(Boolean).map(v => {
-      const rate = toPctUnit(num(v.rate ?? v.funding), v.unit);
+    const venues = (sc.venues || []).map(v => {
+      const rate = n(v.rate);
       return {
-        venue: String(v.venue ?? v.name ?? '?'), rate, predicted: toPctUnit(num(v.predicted), v.unit),
-        annualised: rate == null ? null : rate * 3 * 365, unit: '% per 8h',
-        oi_usd: fin(num(v.oi_usd)) ? num(v.oi_usd) : null, as_of: v.as_of ?? null,
-        source: v.source ?? v.venue ?? v.name ?? null, fetched_at: v.fetched_at ?? null,
-        status: rate == null ? 'unread' : v.status || 'ok',
-        display: RESTRICTED.test(v.venue ?? v.name ?? '') ? WITHHELD : null
+        venue: String(v.venue ?? '?'), rate: fund.hide ? null : rate, predicted: null,
+        annualised: fund.hide || rate == null ? null : rate * 3 * 365, unit: '% per 8h', oi_usd: null,
+        as_of: sx.funding?.as_of ?? null, source: fund.source, fetched_at: fund.fetched_at,
+        status: rate == null ? 'unread' : fund.status, display: fund.hide ? WITHHELD : null
       };
     });
-    const w = venues.filter(v => v.rate != null && v.oi_usd > 0 && !v.display && v.status === 'ok' && now - Date.parse(v.as_of) <= DAY);
-    if (oiw == null && w.length) {
-      oiw = w.reduce((s, v) => s + v.rate * v.oi_usd, 0) / w.reduce((s, v) => s + v.oi_usd, 0);
-      oiwAsOf = w.map(v => v.as_of).sort()[0];
-    }
-    c.venues = venues.map(v => v.display ? { ...v, rate: null, predicted: null, annualised: null, oi_usd: null } : v);
+    c.venues = venues;
     const f90 = tail(fundPts, 90);
     c.funding = plain('funding_oiw', 'Funding, OI-weighted', fund.hide ? null : oiw, '% per 8h', {
       as_of: oiwAsOf, fetched_at: fund.fetched_at, source: fund.source, links: fund.o.links, why: fund.o.why,
       reason: fund.hide ? WITHHELD : fund.reason, manual: { type: 'number', min: -1, max: 1, stale_days: 1 }
     });
+    if (fund.hide && !fund.reason) c.funding = withheld(c.funding, sx.funding);
+    c.funding.predicted = fund.hide ? (sx.funding?.predicted == null ? null : WITHHELD) : sx.funding?.predicted ?? null;
     c.funding.annualised = c.funding.value == null ? null : c.funding.value * 3 * 365;
     c.funding.z90 = f90.length === 90 && sd(f90) ? (f90.at(-1) - mean(f90)) / sd(f90) : null;
 
-    c.open_interest = card(oi, { change_24h: chg(oi.pts, 1, pct), change_7d: chg(oi.pts, 7, pct) });
+    // Changes come from OI levels of one source (sources.mjs), never from percentile history.
+    const oiChg = [sx.oi?.change_24h_pct, sx.oi?.change_7d_pct].map(v => oi.reason || !fin(v) ? null : v);
+    c.open_interest = card(oi, { change_24h: oiChg[0], change_7d: oiChg[1] });
 
-    const simple = (key, label, unit, v, links, why) => {
-      const r = v && typeof v === 'object' ? v : { value: v };
-      const t = Date.parse(r.as_of), fresh = fin(t) && now - t <= DAY && fin(num(r.value));
-      return plain(key, label, fresh ? num(r.value) : null, unit, { as_of: r.as_of, fetched_at: r.fetched_at, source: r.source, links, why, reason: fin(num(r.value)) ? 'stale or undated' : undefined });
+    const simple = (key, label, unit, r, links, why, scale = 1, sub) => {
+      const t = Date.parse(r?.as_of), v = sub === undefined ? num(r?.value) : num(sub);
+      const fresh = fin(t) && now - t <= DAY && r.status !== 'unread' && r.status !== 'stale';
+      const hide = !!r?.derivedOnly;
+      const x = plain(key, label, fresh && !hide && fin(v) ? v * scale : null, unit, { as_of: r?.as_of, fetched_at: r?.fetched_at, source: r?.source, status: r?.status, links, why, reason: r?.reason || 'stale or undated' });
+      return fresh && hide ? withheld(x, r) : x;
     };
-    const liq = sr.liquidations ?? {}, sub = k => ({ ...liq, value: liq[k] });
-    c.liquidations_long = context(simple('liq_long', 'Liquidations 24h, longs', 'USD', sub('long'), [CA('liquidations')], 'Forced long closures.'));
-    c.liquidations_short = context(simple('liq_short', 'Liquidations 24h, shorts', 'USD', sub('short'), [CA('liquidations')], 'Forced short closures.'));
-    c.long_short = context(simple('long_short', 'Long/short ratio', 'ratio', sr.long_short ?? sr.longShort, [CA('long-short-ratio')], 'Positioning skew; accounts or positions basis unverified.'));
-    c.basis = simple('basis', 'Quarterly basis, annualised', '%', sr.basis, [DER], 'Cost of leveraged long exposure.');
-    c.dvol = context(simple('dvol', 'DVOL', 'index', sr.dvol, [DER], 'Expected BTC volatility.'));
-    c.skew = context(simple('skew', '25-delta skew', 'vol points', sr.skew, [DER], 'Relative demand for downside protection.'));
+    const split = sc.liquidationSplit || {};
+    c.liquidations_long = context(simple('liq_long', 'Liquidations 24h, longs', 'USD', sx.liquidations, [CA('liquidations')], 'Forced long closures.', 1, split.long));
+    c.liquidations_short = context(simple('liq_short', 'Liquidations 24h, shorts', 'USD', sx.liquidations, [CA('liquidations')], 'Forced short closures.', 1, split.short));
+    c.long_short = context(simple('long_short', 'Long/short ratio', 'ratio', sx.long_short, [CA('long-short-ratio')], 'Positioning skew; accounts or positions basis unverified.'));
+    c.basis = simple('basis', 'Quarterly basis, annualised', '%', sx.basis, [DER], 'Cost of leveraged long exposure.', 100);
+    c.dvol = context(simple('dvol', 'DVOL', 'index', sx.dvol, [DER], 'Expected BTC volatility.'));
+    c.skew = context(simple('skew', '25-delta skew', 'vol points', sx.skew, [DER], 'Relative demand for downside protection.'));
 
     const st = get('stablecoins', { alias: ['stablecoin_supply', 'stables'], label: 'Stablecoin supply', unit: 'USD', range: [1, Infinity], stale: 3, links: [LLAMA], why: 'Crypto-native liquidity.' });
     c.stablecoins = card(st, { change_7d: chg(st.pts, 7, pct), change_30d: chg(st.pts, 30, pct) });
@@ -257,7 +254,7 @@ function build(latest, data, now) {
     c.pasted = [paste('etf_1d', 'ETF flows, 1-day', 'USD m', 3), paste('etf_5d', 'ETF flows, 5-day', 'USD m', 3), paste('etf_20d', 'ETF flows, 20-day', 'USD m', 3), paste('netflow', 'Exchange netflow', 'BTC', 7)];
 
     c.price_oi = [['24h', 1], ['7d', 7]].map(([window, n]) => {
-      const p = chg(price.pts, n, pct), o = chg(oi.pts, n, pct);
+      const p = chg(price.pts, n, pct), o = oiChg[n === 1 ? 0 : 1];
       let reading = 'unread';
       if (p != null && o != null) {
         if (Math.abs(p) < 1 || Math.abs(o) < 2) reading = 'no clear move';
@@ -280,13 +277,13 @@ function build(latest, data, now) {
       rate('DFII10', [-3, 12], [fred('DFII10'), y('real_yield_curve')], { why: 'Real yield; rises tend to pressure risk assets.' }),
       rate('T10YIE', Y, [fred('T10YIE'), y('yield_curve')], { why: 'Market inflation expectation.' }),
       rate('THREEFYTP10', Y, [fred('THREEFYTP10')], { why: 'Estimated term premium.', stale: 10 }),
-      rate('BAMLH0A0HYM2', [1, 25], [fred('BAMLH0A0HYM2')], { why: 'High-yield credit stress.', restricted: 'always' }),
-      rate('BAMLC0A0CM', [0, 25], [fred('BAMLC0A0CM')], { why: 'Investment-grade credit stress.', restricted: 'always' }),
+      rate('BAMLH0A0HYM2', [1, 25], [fred('BAMLH0A0HYM2')], { why: 'High-yield credit stress.', alias: ['hy_oas'] }),
+      rate('BAMLC0A0CM', [0, 25], [fred('BAMLC0A0CM')], { why: 'Investment-grade credit stress.', alias: ['ig_oas'] }),
       rate('EFFR', Y, [fred('EFFR'), NYFED], { why: 'Effective policy rate.' }),
       get('MOVE', { alias: ['^MOVE', 'move'], label: 'MOVE', unit: 'index', stale: 5, range: [0.01, 1e3], restricted: true, links: [yahoo('^MOVE')], why: 'Bond-market volatility.' })
     ];
     const by = Object.fromEntries(list.map(s => [s.id, s]));
-    b.cards = list.map(s => {
+    b.cards = list.filter(s => s.id !== 'THREEFYTP10' || s.last).map(s => {
       const f = s.id === 'MOVE' ? (a, z) => a - z : bp, p = s.pts;
       const d20 = p.slice(20).map((x, i) => f(x.v, p[i].v)).slice(-756);
       return card(s, {
@@ -301,8 +298,10 @@ function build(latest, data, now) {
 
     const e = join(by.DGS2, by.EFFR).at(-1);
     const gap = e ? bp(e.a, e.b) : null;
+    const gapHide = by.DGS2.hide || by.EFFR.hide;
     b.cards.push(plain('DGS2_EFFR', '2-year minus EFFR', gap, 'bp', { as_of: e?.d, source: by.DGS2.source, fetched_at: by.DGS2.fetched_at, links: [fred('DGS2'), fred('EFFR'), NYFED], why: 'Rough view of expected policy.', reason: 'DGS2 or EFFR unread', stale: 5 }));
-    b.cut_pricing = { value_bp: gap, unit: 'bp', reading: gap == null ? 'unread' : gap <= -50 ? 'cuts priced' : gap >= 25 ? 'hikes priced' : 'on hold', as_of: e?.d ?? null, source: by.DGS2.source, fetched_at: by.DGS2.fetched_at, note: 'Rough proxy: 2-year minus EFFR.', tag: 'placeholder' };
+    if (gapHide && gap != null) b.cards[b.cards.length - 1] = withheld(b.cards.at(-1));
+    b.cut_pricing = { value_bp: gapHide ? null : gap, display: gapHide ? WITHHELD : null, unit: 'bp', reading: gap == null ? 'unread' : gap <= -50 ? 'cuts priced' : gap >= 25 ? 'hikes priced' : 'on hold', as_of: e?.d ?? null, source: by.DGS2.source, fetched_at: by.DGS2.fetched_at, note: 'Rough proxy: 2-year minus EFFR.', tag: 'placeholder' };
 
     const c = join(by.DGS10, by.DGS2);
     let tag = null;
@@ -376,7 +375,7 @@ function build(latest, data, now) {
     const capAt = anchor.cap ?? 2.5, lowAt = anchor.low ?? 1;
     const mvrv = get('mvrv', { alias: ['MVRV', 'CapMVRVCur'], range: [0.2, 10], stale: 3, links: [CM, L('BGeometrics (cross-check)', 'https://charts.bgeometrics.com/')] });
     const hash = get('hashrate', { alias: ['hash_rate', 'hashRate', 'HashRate'], range: [1e-9, Infinity], stale: 3, links: [CM, L('mempool.space', 'https://mempool.space/graphs/mining/hashrate-difficulty')] });
-    const rev = get('issuance_fees_usd', { alias: ['issuance_plus_fees', 'miner_revenue', 'minerRevenue', 'IssTotUSD_plus_fees'], range: [1, Infinity], stale: 3, links: [CM, L('Blockchain.com', 'https://www.blockchain.com/explorer/charts/miners-revenue')] });
+    const rev = get('issuance_fees_usd', { alias: ['revenue', 'issuance_plus_fees', 'miner_revenue', 'minerRevenue', 'IssTotUSD_plus_fees'], range: [1, Infinity], stale: 3, links: [CM, L('Blockchain.com', 'https://www.blockchain.com/explorer/charts/miners-revenue')] });
     const fng = get('fear_greed', { alias: ['fng', 'fearGreed'], range: [0, 100], stale: 3, links: [L('alternative.me', 'https://alternative.me/crypto/fear-and-greed-index/')] });
 
     const P = price.pts, px = P.at(-1)?.v ?? null;
@@ -401,33 +400,39 @@ function build(latest, data, now) {
     const up = chg(P, 1, pct), oiUp = chg(oi.pts, 1, pct);
     const fast = sma(P, 111), slow = sma(P, 350);
 
-    const cond = (id, label, value, unit, threshold, met, s, note) => ({
-      id, label, value: s?.hide ? null : value, unit, display: s?.hide ? WITHHELD : null, threshold,
-      met: met ?? null, status: met == null ? 'unread' : s?.status === 'fallback' ? 'fallback' : 'ok',
-      reason: met == null ? s?.reason || 'insufficient history or input missing' : null,
-      as_of: s?.last?.d ?? null, fetched_at: s?.fetched_at ?? null, source: s?.source ?? null,
-      links: s?.o.links ?? [L('Farside ETF flows', 'https://farside.co.uk/btc/')], note: note ?? null,
-      manual: { type: 'tristate', options: ['met', 'not met', 'unread'], stale_days: s?.o.stale ?? 3 },
-      near_extremes: 'not computed', tag: 'placeholder'
-    });
+    // derivedValue: a ratio or % that is publishable even when the input level is restricted.
+    const cond = (id, label, value, unit, threshold, met, s, note, derivedValue) => {
+      const hide = !!s?.hide && !derivedValue;
+      const ok = met != null && value != null && !s?.reason;
+      const short = s && !s.reason ? `insufficient history (${s.pts.length} daily points)` : null;
+      return {
+        id, label, value: ok && !hide ? value : null, unit, display: ok && hide ? WITHHELD : null, threshold,
+        met: ok ? met : null, status: !ok ? 'unread' : s?.status === 'fallback' ? 'fallback' : 'ok',
+        reason: ok ? null : s?.reason || short || note || 'input missing',
+        as_of: s?.last?.d ?? null, fetched_at: s?.fetched_at ?? null, source: s?.source ?? null,
+        links: s?.o.links ?? [L('Farside ETF flows', 'https://farside.co.uk/btc/')], note: note ?? null,
+        manual: { type: 'tristate', options: ['met', 'not met', 'unread'], stale_days: s?.o.stale ?? 3 },
+        near_extremes: 'not computed', tag: 'placeholder'
+      };
+    };
     const test = (v, fn) => v == null ? null : fn(v);
     const bottom = [
-      cond('b_200w', 'Price below 200-week SMA', w200 ? pct(px, w200) : null, '% from SMA', 'below 0', w200 ? px < w200 : null, price),
+      cond('b_200w', 'Price below 200-week SMA', w200 ? pct(px, w200) : null, '% from SMA', 'below 0', w200 ? px < w200 : null, price, undefined, true),
       cond('b_mvrv', 'MVRV below 1', m, 'ratio', `< ${lowAt}`, test(m, v => v < lowAt), mvrv),
-      cond('b_mayer', 'Mayer below 1', mayer, 'ratio', '< 1', test(mayer, v => v < 1), price),
-      cond('b_puell', 'Puell below 0.8', puell, 'ratio', '< 0.8', test(puell, v => v < 0.8), rev),
-      cond('b_hash', 'Hash recovery cross within 30 days', null, '', '30d SMA crosses above 60d', cross, hash),
+      cond('b_mayer', 'Mayer below 1', mayer, 'ratio', '< 1', test(mayer, v => v < 1), price, undefined, true),
+      cond('b_puell', 'Puell below 0.8', puell, 'ratio', '< 0.8', test(puell, v => v < 0.8), rev, undefined, true),
+      cond('b_hash', 'Hash recovery cross within 30 days', H.length >= 90 ? pct(sma(H, 30), sma(H, 60)) : null, '% 30d vs 60d', '30d SMA crosses above 60d', cross, hash, undefined, true),
       cond('b_funding', 'Funding -0.03% or less', oiw, '% per 8h', '<= -0.03', test(oiw, v => v <= -0.03), fund),
       cond('b_fng', 'Fear and Greed 20 or less', F, 'index', '<= 20', test(F, v => v <= 20), fng)
     ];
     const top = [
       cond('t_mvrv', 'MVRV high', m, 'ratio', `>= ${capAt} or percentile >= 90`, m == null ? null : m >= capAt ? true : mPct == null ? null : mPct >= 90, mvrv),
-      cond('t_mayer', 'Mayer above 2.4', mayer, 'ratio', '> 2.4', test(mayer, v => v > 2.4), price),
-      cond('t_puell', 'Puell above 2.2', puell, 'ratio', '> 2.2', test(puell, v => v > 2.2), rev),
+      cond('t_mayer', 'Mayer above 2.4', mayer, 'ratio', '> 2.4', test(mayer, v => v > 2.4), price, undefined, true),
+      cond('t_puell', 'Puell above 2.2', puell, 'ratio', '> 2.2', test(puell, v => v > 2.2), rev, undefined, true),
       cond('t_funding', 'Funding high with price and OI up', oiw, '% per 8h', '>= 0.05, price and OI up', oiw == null || up == null || oiUp == null ? null : oiw >= 0.05 && up > 0 && oiUp > 0, fund),
       cond('t_fng', 'Fear and Greed 75 or more', F, 'index', '>= 75', test(F, v => v >= 75), fng),
       cond('t_etf', 'ETF 5-day sum turns negative (manual)', null, 'USD m', 'positive to negative', null, null, 'Set on the phone from pasted rows.'),
-      cond('t_pi', '111-day SMA above 2 x 350-day SMA', slow ? pct(fast, 2 * slow) : null, '% gap', 'above 0', slow ? fast > 2 * slow : null, price, 'Caveat: only about 3 past data points.')
+      cond('t_pi', '111-day SMA above 2 x 350-day SMA', slow ? pct(fast, 2 * slow) : null, '% gap', 'above 0', slow ? fast > 2 * slow : null, price, 'Caveat: only about 3 past data points.', true)
     ];
     const count = a => {
       const met = a.filter(x => x.met === true).length, readable = a.filter(x => x.met !== null).length;
