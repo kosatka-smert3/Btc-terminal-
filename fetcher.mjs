@@ -432,19 +432,31 @@ export async function run({
   };
 
   data.theoryScores = signals; // ungated, theory only
-  attachScreens(latest, data, nowMs);
+  // screens.mjs must never stop latest.json from being written.
+  try { attachScreens(latest, data, nowMs); }
+  catch (e) { console.error(`screens skipped: ${e.message}`); delete latest.theory; delete latest.dayPlan; delete latest.alerts; }
 
   // Separate theory log. A failure here never blocks the validated files.
   const theoryPath = join(dir, 'theory_forward_log.csv');
   const THEORY_HEAD = ['date', 'theory_label', 'theory_composite', 'read_weight', 'direction', 'grade', 'state',
     'entry_low', 'entry_high', 'sl', 'tp1', 'tp2', 'tp3'];
+  const OLD_COLUMNS = THEORY_HEAD.join(',');
+  const SENS = [['funding', 2, 'p2'], ['funding', -2, 'm2'], ['regime', 2, 'p2'], ['regime', -2, 'm2']];
+  THEORY_HEAD.push('theory_neutral_flag', ...SENS.map(([id, , k]) => `sensitivity_${id}_${k}_label`));
   let theoryLog = null;
   try {
-    theoryLog = await readCsv(theoryPath, THEORY_HEAD);
+    // One-time migration: old rows get empty cells; their values are untouched.
+    const old = await readFile(theoryPath, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
+    const oldLines = old.split(/\r?\n/).filter(Boolean);
+    theoryLog = oldLines[0] === OLD_COLUMNS
+      ? [THEORY_HEAD.join(','), ...oldLines.slice(1).map(l => l + ','.repeat(1 + SENS.length))]
+      : await readCsv(theoryPath, THEORY_HEAD);
     if (due && !parse(theoryLog, THEORY_HEAD).some(r => r.date === date)) {
       const t = latest.theory ?? {}, p = latest.dayPlan ?? {};
       theoryLog.push([date, t.label, t.composite, t.readWeight, p.direction, p.grade, p.state, p.entry?.[0],
-        p.entry?.[1], p.sl, ...[0, 1, 2].map(i => p.targets?.[i]?.price)].map(cell).join(','));
+        p.entry?.[1], p.sl, ...[0, 1, 2].map(i => p.targets?.[i]?.price),
+        t.label == null || t.label === 'No read' ? '' : Number(t.label === 'Neutral'),
+        ...SENS.map(([id, to]) => t.sensitivity?.scenarios.find(s => s.id === id && s.to === to)?.label)].map(cell).join(','));
     }
     latest.theory_log = { path: 'data/theory_forward_log.csv', rows: theoryLog.length - 1 };
   } catch (e) { console.error(`theory log skipped: ${e.message}`); theoryLog = null; }
