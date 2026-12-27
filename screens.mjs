@@ -126,7 +126,7 @@ function build(latest, data, now) {
     if (meta.status === 'unread') reason = meta.reason || 'source reported unread';
     else if (!last) reason = 'not supplied by sources.mjs, or not yet usable';
     else if (o.range && (last.v < o.range[0] || last.v > o.range[1])) reason = 'out of valid range';
-    else if (meta.status === 'stale' || now - Math.min(last.t, now) > (o.stale ?? 5) * DAY) { reason = 'stale'; status = 'stale'; }
+    else if (meta.status === 'stale' || (!['ok', 'fallback'].includes(meta.status) && now - Math.min(last.t, now) > (o.stale ?? 5) * DAY)) { reason = 'stale'; status = 'stale'; }
     if (!last) missing.add(id);
     if (reason && status !== 'stale') status = 'unread';
     const hide = hidden;
@@ -159,7 +159,7 @@ function build(latest, data, now) {
   const context = c => ({ ...c, context_only: true });
 
   // ---------- core series ----------
-  const price = get('btc', { alias: ['btc_close', 'btcClose', 'price', 'PriceUSD', 'btc_price'], label: 'BTC daily close', unit: 'USD', range: [1e3, 1e6], stale: 1.5, links: [CM, L('Coinbase', 'https://www.coinbase.com/price/bitcoin'), L('Kraken', 'https://www.kraken.com/prices/bitcoin')], why: 'Base for trend and zone checks.' });
+  const price = get('btc_close', { alias: ['btcClose', 'price', 'PriceUSD', 'btc_price'], label: 'BTC daily close', unit: 'USD', range: [1e3, 1e6], stale: 1.5, links: [CM, L('Coinbase', 'https://www.coinbase.com/price/bitcoin'), L('Kraken', 'https://www.kraken.com/prices/bitcoin')], why: 'Base for trend and zone checks.' });
   function corr(p, diff) {
     const btc = new Map(price.pts.map(x => [x.d, x.v]));
     const c = p.filter(x => btc.has(x.d)).slice(-61);
