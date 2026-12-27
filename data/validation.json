@@ -1,81 +1,1267 @@
 {
- "generated_at": "2026-12-26T03:58:00.516Z",
- "config_hash": "7887973931c46857",
+ "generated_at": "2026-12-27T06:33:42.943Z",
+ "config_hash": "bde1ab3c3af042ad",
+ "horizon": 28,
  "badge": "Unvalidated",
  "signals": {
   "mvrv": {
    "votes": false,
-   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": -0.116,
+   "ciLow": -0.2277,
+   "ciHigh": -0.0073,
+   "subperiods": [
+    -0.2694,
+    -0.1525,
+    -0.0624,
+    0.1957
+   ],
+   "effN": 311,
+   "historyDays": 5961
   },
   "mayer": {
    "votes": false,
-   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": -0.1207,
+   "ciLow": -0.2513,
+   "ciHigh": 0.0162,
+   "subperiods": [
+    0.5344,
+    -0.1125,
+    -0.2161,
+    -0.0155
+   ],
+   "effN": 226,
+   "historyDays": 3589
   },
   "puell": {
    "votes": false,
-   "reason": "95% interval not entirely above 0"
+   "reason": "95% interval not entirely above 0",
+   "ic": -0.0078,
+   "ciLow": -0.1156,
+   "ciHigh": 0.0936,
+   "subperiods": [
+    0.0198,
+    -0.1043,
+    0.0029,
+    0.1029
+   ],
+   "effN": 342,
+   "historyDays": 5612
   },
   "regime": {
    "votes": false,
-   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": 0.0703,
+   "ciLow": -0.078,
+   "ciHigh": 0.2052,
+   "subperiods": [
+    0.2752,
+    -0.0122,
+    0.0958,
+    -0.2025
+   ],
+   "effN": 188,
+   "historyDays": 3582
   },
   "netliq": {
    "votes": false,
-   "reason": "history 133 days, needs 730; IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "history 133 days, needs 730; IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": -0.0901,
+   "ciLow": -0.7061,
+   "ciHigh": 0.1611,
+   "subperiods": [
+    0.7006,
+    null,
+    -0.1852,
+    null
+   ],
+   "effN": 18,
+   "historyDays": 133
   },
   "stablecoins": {
    "votes": false,
-   "reason": "95% interval not entirely above 0"
+   "reason": "95% interval not entirely above 0",
+   "ic": 0.1157,
+   "ciLow": -0.0372,
+   "ciHigh": 0.246,
+   "subperiods": [
+    0.127,
+    0.4239,
+    0.0644,
+    0.006
+   ],
+   "effN": 205,
+   "historyDays": 3255
   },
   "dgs2": {
    "votes": false,
-   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": 0.0086,
+   "ciLow": -0.0629,
+   "ciHigh": 0.0782,
+   "subperiods": [
+    0.1117,
+    -0.1087,
+    0.1493,
+    -0.118
+   ],
+   "effN": 790,
+   "historyDays": 5977
   },
   "dfii10": {
    "votes": false,
-   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": 0.0119,
+   "ciLow": -0.0726,
+   "ciHigh": 0.1027,
+   "subperiods": [
+    0.0884,
+    -0.0109,
+    0.1308,
+    -0.2279
+   ],
+   "effN": 490,
+   "historyDays": 5977
   },
   "dxy": {
    "votes": false,
-   "reason": "95% interval not entirely above 0"
+   "reason": "95% interval not entirely above 0",
+   "ic": 0.0543,
+   "ciLow": -0.0343,
+   "ciHigh": 0.1421,
+   "subperiods": [
+    0.0284,
+    0.1613,
+    0.0625,
+    -0.0154
+   ],
+   "effN": 478,
+   "historyDays": 5977
   },
   "hy_oas": {
    "votes": false,
-   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": -0.0159,
+   "ciLow": -0.2406,
+   "ciHigh": 0.1947,
+   "subperiods": [
+    0.0427,
+    -0.217,
+    null,
+    0.2759
+   ],
+   "effN": 79,
+   "historyDays": 1040
   },
   "vix": {
    "votes": false,
-   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": 0.0537,
+   "ciLow": -0.0461,
+   "ciHigh": 0.1457,
+   "subperiods": [
+    0.1909,
+    -0.0127,
+    -0.0112,
+    -0.0015
+   ],
+   "effN": 424,
+   "historyDays": 5977
   },
   "equity_trend": {
    "votes": false,
-   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": 0.0475,
+   "ciLow": -0.0649,
+   "ciHigh": 0.1491,
+   "subperiods": [
+    0.1533,
+    -0.1026,
+    0.1876,
+    -0.1704
+   ],
+   "effN": 343,
+   "historyDays": 5977
   },
   "funding": {
    "votes": false,
-   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": null,
+   "ciLow": null,
+   "ciHigh": null,
+   "subperiods": [],
+   "effN": null,
+   "historyDays": 0
   },
   "oi_price": {
    "votes": false,
-   "reason": "history 66 days, needs 730; IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "history 67 days, needs 730; IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": -0.0833,
+   "ciLow": -0.314,
+   "ciHigh": 0.0126,
+   "subperiods": [
+    0.0373,
+    -0.4082,
+    -0.3572,
+    0.0174
+   ],
+   "effN": 67,
+   "historyDays": 67
   },
   "basis": {
    "votes": false,
-   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0"
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": null,
+   "ciLow": null,
+   "ciHigh": null,
+   "subperiods": [],
+   "effN": null,
+   "historyDays": 0
   },
   "fng": {
    "votes": false,
-   "reason": "95% interval not entirely above 0"
+   "reason": "95% interval not entirely above 0",
+   "ic": -0.0196,
+   "ciLow": -0.1361,
+   "ciHigh": 0.1154,
+   "subperiods": [
+    0.2016,
+    -0.2178,
+    0.1079,
+    0.0209
+   ],
+   "effN": 241,
+   "historyDays": 3220
   }
  },
  "composite_gate": {
   "votes": false,
-  "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0"
+  "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+  "ic": null,
+  "ciLow": null,
+  "ciHigh": null,
+  "subperiods": [],
+  "effN": null,
+  "historyDays": 0
  },
  "forward": {
   "days": 2,
-  "matured28": 0,
+  "matured": 0,
   "ic": null,
   "ci": null
+ },
+ "daily": {
+  "horizon": 1,
+  "badge": "Unvalidated",
+  "signals": {
+   "mvrv": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0525,
+    "ciLow": -0.0841,
+    "ciHigh": -0.022,
+    "subperiods": [
+     -0.1072,
+     -0.0549,
+     -0.0291,
+     0.0224
+    ],
+    "effN": 4012,
+    "historyDays": 5988
+   },
+   "mayer": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.039,
+    "ciLow": -0.0772,
+    "ciHigh": -0.0054,
+    "subperiods": [
+     0.0532,
+     -0.0578,
+     -0.0349,
+     -0.012
+    ],
+    "effN": 3025,
+    "historyDays": 3616
+   },
+   "puell": {
+    "votes": false,
+    "reason": "IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0393,
+    "ciLow": -0.0711,
+    "ciHigh": -0.0091,
+    "subperiods": [
+     -0.0581,
+     -0.0595,
+     -0.0162,
+     -0.0163
+    ],
+    "effN": 3925,
+    "historyDays": 5639
+   },
+   "regime": {
+    "votes": true,
+    "reason": "passes",
+    "ic": 0.046,
+    "ciLow": 0.0118,
+    "ciHigh": 0.0814,
+    "subperiods": [
+     0.1042,
+     0.0296,
+     0.0354,
+     -0.018
+    ],
+    "effN": 3239,
+    "historyDays": 3609
+   },
+   "netliq": {
+    "votes": false,
+    "reason": "history 133 days, needs 730; IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0358,
+    "ciLow": -0.147,
+    "ciHigh": 0.1517,
+    "subperiods": [
+     0.063,
+     null,
+     -0.1257,
+     null
+    ],
+    "effN": 133,
+    "historyDays": 133
+   },
+   "stablecoins": {
+    "votes": true,
+    "reason": "passes",
+    "ic": 0.0334,
+    "ciLow": 0.002,
+    "ciHigh": 0.0671,
+    "subperiods": [
+     0.0033,
+     0.0814,
+     0.0229,
+     0.0261
+    ],
+    "effN": 3282,
+    "historyDays": 3282
+   },
+   "dgs2": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0196,
+    "ciLow": -0.0021,
+    "ciHigh": 0.0429,
+    "subperiods": [
+     0.0284,
+     -0.0021,
+     0.0385,
+     0.0137
+    ],
+    "effN": 6004,
+    "historyDays": 6004
+   },
+   "dfii10": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0052,
+    "ciLow": -0.0184,
+    "ciHigh": 0.0301,
+    "subperiods": [
+     0.0065,
+     -0.0125,
+     0.0164,
+     -0.0048
+    ],
+    "effN": 6004,
+    "historyDays": 6004
+   },
+   "dxy": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0149,
+    "ciLow": -0.0104,
+    "ciHigh": 0.0411,
+    "subperiods": [
+     -0.0231,
+     0.0392,
+     0.0255,
+     0.0207
+    ],
+    "effN": 5747,
+    "historyDays": 6004
+   },
+   "hy_oas": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0025,
+    "ciLow": -0.0511,
+    "ciHigh": 0.0461,
+    "subperiods": [
+     0.0332,
+     -0.0313,
+     null,
+     0.0245
+    ],
+    "effN": 1067,
+    "historyDays": 1067
+   },
+   "vix": {
+    "votes": true,
+    "reason": "passes",
+    "ic": 0.0289,
+    "ciLow": 0.0011,
+    "ciHigh": 0.0566,
+    "subperiods": [
+     0.0891,
+     0.0117,
+     -0.0105,
+     0.0064
+    ],
+    "effN": 5036,
+    "historyDays": 6004
+   },
+   "equity_trend": {
+    "votes": true,
+    "reason": "passes",
+    "ic": 0.0319,
+    "ciLow": 0.0054,
+    "ciHigh": 0.0573,
+    "subperiods": [
+     0.0507,
+     0.0179,
+     0.0618,
+     -0.03
+    ],
+    "effN": 5495,
+    "historyDays": 6004
+   },
+   "funding": {
+    "votes": false,
+    "reason": "history 5 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.3536,
+    "ciLow": -1,
+    "ciHigh": -0.1336,
+    "subperiods": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "effN": 5,
+    "historyDays": 5
+   },
+   "oi_price": {
+    "votes": false,
+    "reason": "history 94 days, needs 730",
+    "ic": 0.2549,
+    "ciLow": 0.0884,
+    "ciHigh": 0.4361,
+    "subperiods": [
+     0.0218,
+     -0.1163,
+     0.3731,
+     0.4449
+    ],
+    "effN": 94,
+    "historyDays": 94
+   },
+   "basis": {
+    "votes": false,
+    "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": null,
+    "ciLow": null,
+    "ciHigh": null,
+    "subperiods": [],
+    "effN": null,
+    "historyDays": 0
+   },
+   "fng": {
+    "votes": false,
+    "reason": "IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0313,
+    "ciLow": -0.0679,
+    "ciHigh": 0.0048,
+    "subperiods": [
+     -0.0054,
+     -0.0554,
+     -0.0052,
+     -0.0284
+    ],
+    "effN": 2837,
+    "historyDays": 3247
+   }
+  },
+  "composite_gate": {
+   "votes": false,
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": null,
+   "ciLow": null,
+   "ciHigh": null,
+   "subperiods": [],
+   "effN": null,
+   "historyDays": 0
+  },
+  "forward": {
+   "days": 0,
+   "matured": 0,
+   "ic": null,
+   "ci": null
+  }
+ },
+ "weekly": {
+  "horizon": 7,
+  "badge": "Unvalidated",
+  "signals": {
+   "mvrv": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0947,
+    "ciLow": -0.1636,
+    "ciHigh": -0.0242,
+    "subperiods": [
+     -0.1845,
+     -0.1036,
+     -0.068,
+     0.0659
+    ],
+    "effN": 804,
+    "historyDays": 5982
+   },
+   "mayer": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0699,
+    "ciLow": -0.1562,
+    "ciHigh": 0.0066,
+    "subperiods": [
+     0.3941,
+     -0.0801,
+     -0.1062,
+     -0.0215
+    ],
+    "effN": 610,
+    "historyDays": 3610
+   },
+   "puell": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0315,
+    "ciLow": -0.098,
+    "ciHigh": 0.0342,
+    "subperiods": [
+     -0.0488,
+     -0.0743,
+     0.007,
+     0.0121
+    ],
+    "effN": 840,
+    "historyDays": 5633
+   },
+   "regime": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0674,
+    "ciLow": -0.0123,
+    "ciHigh": 0.151,
+    "subperiods": [
+     0.1716,
+     0.0325,
+     0.0691,
+     -0.0756
+    ],
+    "effN": 557,
+    "historyDays": 3603
+   },
+   "netliq": {
+    "votes": false,
+    "reason": "history 133 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0218,
+    "ciLow": -0.3673,
+    "ciHigh": 0.2882,
+    "subperiods": [
+     -0.1372,
+     null,
+     -0.0794,
+     null
+    ],
+    "effN": 35,
+    "historyDays": 133
+   },
+   "stablecoins": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0704,
+    "ciLow": -0.0073,
+    "ciHigh": 0.1517,
+    "subperiods": [
+     0.0683,
+     0.2302,
+     0.0367,
+     0.025
+    ],
+    "effN": 640,
+    "historyDays": 3276
+   },
+   "dgs2": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.029,
+    "ciLow": -0.0196,
+    "ciHigh": 0.0779,
+    "subperiods": [
+     0.1054,
+     -0.0317,
+     0.1155,
+     -0.0399
+    ],
+    "effN": 1662,
+    "historyDays": 5998
+   },
+   "dfii10": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.034,
+    "ciLow": -0.0206,
+    "ciHigh": 0.0909,
+    "subperiods": [
+     0.068,
+     -0.0177,
+     0.0976,
+     -0.0547
+    ],
+    "effN": 1229,
+    "historyDays": 5998
+   },
+   "dxy": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.04,
+    "ciLow": -0.0153,
+    "ciHigh": 0.0985,
+    "subperiods": [
+     -0.0225,
+     0.1029,
+     0.0661,
+     0.0117
+    ],
+    "effN": 1168,
+    "historyDays": 5998
+   },
+   "hy_oas": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0193,
+    "ciLow": -0.1047,
+    "ciHigh": 0.1338,
+    "subperiods": [
+     0.0073,
+     -0.086,
+     null,
+     0.2098
+    ],
+    "effN": 263,
+    "historyDays": 1061
+   },
+   "vix": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0612,
+    "ciLow": -0.0035,
+    "ciHigh": 0.122,
+    "subperiods": [
+     0.1997,
+     0.0275,
+     -0.0445,
+     0.0464
+    ],
+    "effN": 1015,
+    "historyDays": 5998
+   },
+   "equity_trend": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0429,
+    "ciLow": -0.0206,
+    "ciHigh": 0.1038,
+    "subperiods": [
+     0.0706,
+     0.0213,
+     0.097,
+     -0.072
+    ],
+    "effN": 1009,
+    "historyDays": 5998
+   },
+   "funding": {
+    "votes": false,
+    "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": null,
+    "ciLow": null,
+    "ciHigh": null,
+    "subperiods": [],
+    "effN": null,
+    "historyDays": 0
+   },
+   "oi_price": {
+    "votes": false,
+    "reason": "history 88 days, needs 730; 95% interval not entirely above 0",
+    "ic": 0.1197,
+    "ciLow": -0.1203,
+    "ciHigh": 0.354,
+    "subperiods": [
+     0.0748,
+     -0.258,
+     0.1672,
+     0.4087
+    ],
+    "effN": 67,
+    "historyDays": 88
+   },
+   "basis": {
+    "votes": false,
+    "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": null,
+    "ciLow": null,
+    "ciHigh": null,
+    "subperiods": [],
+    "effN": null,
+    "historyDays": 0
+   },
+   "fng": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0358,
+    "ciLow": -0.1105,
+    "ciHigh": 0.0381,
+    "subperiods": [
+     0.1078,
+     -0.1342,
+     0.04,
+     -0.0586
+    ],
+    "effN": 692,
+    "historyDays": 3241
+   }
+  },
+  "composite_gate": {
+   "votes": false,
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": null,
+   "ciLow": null,
+   "ciHigh": null,
+   "subperiods": [],
+   "effN": null,
+   "historyDays": 0
+  },
+  "forward": {
+   "days": 0,
+   "matured": 0,
+   "ic": null,
+   "ci": null
+  }
+ },
+ "twoweek": {
+  "horizon": 14,
+  "badge": "Unvalidated",
+  "signals": {
+   "mvrv": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0929,
+    "ciLow": -0.1808,
+    "ciHigh": -0.0051,
+    "subperiods": [
+     -0.2048,
+     -0.1247,
+     -0.0546,
+     0.1124
+    ],
+    "effN": 498,
+    "historyDays": 5975
+   },
+   "mayer": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0918,
+    "ciLow": -0.1947,
+    "ciHigh": 0.0081,
+    "subperiods": [
+     0.7157,
+     -0.1055,
+     -0.1322,
+     -0.033
+    ],
+    "effN": 386,
+    "historyDays": 3603
+   },
+   "puell": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0095,
+    "ciLow": -0.0901,
+    "ciHigh": 0.0687,
+    "subperiods": [
+     -0.0001,
+     -0.0856,
+     0.0258,
+     0.0534
+    ],
+    "effN": 578,
+    "historyDays": 5626
+   },
+   "regime": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0705,
+    "ciLow": -0.035,
+    "ciHigh": 0.1746,
+    "subperiods": [
+     0.2238,
+     -0.0075,
+     0.0705,
+     -0.1024
+    ],
+    "effN": 344,
+    "historyDays": 3596
+   },
+   "netliq": {
+    "votes": false,
+    "reason": "history 133 days, needs 730; IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0542,
+    "ciLow": -0.4048,
+    "ciHigh": 0.2843,
+    "subperiods": [
+     -0.0334,
+     null,
+     0.0662,
+     null
+    ],
+    "effN": 30,
+    "historyDays": 133
+   },
+   "stablecoins": {
+    "votes": true,
+    "reason": "passes",
+    "ic": 0.097,
+    "ciLow": 0.0001,
+    "ciHigh": 0.1918,
+    "subperiods": [
+     0.1348,
+     0.3011,
+     0.0458,
+     0.037
+    ],
+    "effN": 403,
+    "historyDays": 3269
+   },
+   "dgs2": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0205,
+    "ciLow": -0.0383,
+    "ciHigh": 0.0784,
+    "subperiods": [
+     0.0731,
+     -0.0617,
+     0.1262,
+     -0.0594
+    ],
+    "effN": 1152,
+    "historyDays": 5991
+   },
+   "dfii10": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0293,
+    "ciLow": -0.0422,
+    "ciHigh": 0.0978,
+    "subperiods": [
+     0.0816,
+     -0.0179,
+     0.1275,
+     -0.1215
+    ],
+    "effN": 757,
+    "historyDays": 5991
+   },
+   "dxy": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0389,
+    "ciLow": -0.0343,
+    "ciHigh": 0.1119,
+    "subperiods": [
+     -0.0074,
+     0.1234,
+     0.0378,
+     0.0119
+    ],
+    "effN": 709,
+    "historyDays": 5991
+   },
+   "hy_oas": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0012,
+    "ciLow": -0.1652,
+    "ciHigh": 0.1586,
+    "subperiods": [
+     0.0388,
+     -0.1612,
+     null,
+     0.2357
+    ],
+    "effN": 140,
+    "historyDays": 1054
+   },
+   "vix": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0677,
+    "ciLow": -0.0102,
+    "ciHigh": 0.1404,
+    "subperiods": [
+     0.2294,
+     -0.0056,
+     -0.0456,
+     0.0633
+    ],
+    "effN": 668,
+    "historyDays": 5991
+   },
+   "equity_trend": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0431,
+    "ciLow": -0.0409,
+    "ciHigh": 0.1208,
+    "subperiods": [
+     0.1051,
+     -0.0151,
+     0.12,
+     -0.1175
+    ],
+    "effN": 602,
+    "historyDays": 5991
+   },
+   "funding": {
+    "votes": false,
+    "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": null,
+    "ciLow": null,
+    "ciHigh": null,
+    "subperiods": [],
+    "effN": null,
+    "historyDays": 0
+   },
+   "oi_price": {
+    "votes": false,
+    "reason": "history 81 days, needs 730; IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.1156,
+    "ciLow": -0.1556,
+    "ciHigh": 0.3616,
+    "subperiods": [
+     -0.0536,
+     0.0597,
+     -0.0434,
+     0.5221
+    ],
+    "effN": 50,
+    "historyDays": 81
+   },
+   "basis": {
+    "votes": false,
+    "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": null,
+    "ciLow": null,
+    "ciHigh": null,
+    "subperiods": [],
+    "effN": null,
+    "historyDays": 0
+   },
+   "fng": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0157,
+    "ciLow": -0.1131,
+    "ciHigh": 0.0803,
+    "subperiods": [
+     0.1423,
+     -0.126,
+     0.0804,
+     -0.0339
+    ],
+    "effN": 419,
+    "historyDays": 3234
+   }
+  },
+  "composite_gate": {
+   "votes": false,
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": null,
+   "ciLow": null,
+   "ciHigh": null,
+   "subperiods": [],
+   "effN": null,
+   "historyDays": 0
+  },
+  "forward": {
+   "days": 0,
+   "matured": 0,
+   "ic": null,
+   "ci": null
+  }
+ },
+ "monthly": {
+  "horizon": 28,
+  "badge": "Unvalidated",
+  "signals": {
+   "mvrv": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.116,
+    "ciLow": -0.2277,
+    "ciHigh": -0.0073,
+    "subperiods": [
+     -0.2694,
+     -0.1525,
+     -0.0624,
+     0.1957
+    ],
+    "effN": 311,
+    "historyDays": 5961
+   },
+   "mayer": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.1207,
+    "ciLow": -0.2513,
+    "ciHigh": 0.0162,
+    "subperiods": [
+     0.5344,
+     -0.1125,
+     -0.2161,
+     -0.0155
+    ],
+    "effN": 226,
+    "historyDays": 3589
+   },
+   "puell": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": -0.0078,
+    "ciLow": -0.1156,
+    "ciHigh": 0.0936,
+    "subperiods": [
+     0.0198,
+     -0.1043,
+     0.0029,
+     0.1029
+    ],
+    "effN": 342,
+    "historyDays": 5612
+   },
+   "regime": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0703,
+    "ciLow": -0.078,
+    "ciHigh": 0.2052,
+    "subperiods": [
+     0.2752,
+     -0.0122,
+     0.0958,
+     -0.2025
+    ],
+    "effN": 188,
+    "historyDays": 3582
+   },
+   "netliq": {
+    "votes": false,
+    "reason": "history 133 days, needs 730; IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0901,
+    "ciLow": -0.7061,
+    "ciHigh": 0.1611,
+    "subperiods": [
+     0.7006,
+     null,
+     -0.1852,
+     null
+    ],
+    "effN": 18,
+    "historyDays": 133
+   },
+   "stablecoins": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.1157,
+    "ciLow": -0.0372,
+    "ciHigh": 0.246,
+    "subperiods": [
+     0.127,
+     0.4239,
+     0.0644,
+     0.006
+    ],
+    "effN": 205,
+    "historyDays": 3255
+   },
+   "dgs2": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0086,
+    "ciLow": -0.0629,
+    "ciHigh": 0.0782,
+    "subperiods": [
+     0.1117,
+     -0.1087,
+     0.1493,
+     -0.118
+    ],
+    "effN": 790,
+    "historyDays": 5977
+   },
+   "dfii10": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0119,
+    "ciLow": -0.0726,
+    "ciHigh": 0.1027,
+    "subperiods": [
+     0.0884,
+     -0.0109,
+     0.1308,
+     -0.2279
+    ],
+    "effN": 490,
+    "historyDays": 5977
+   },
+   "dxy": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": 0.0543,
+    "ciLow": -0.0343,
+    "ciHigh": 0.1421,
+    "subperiods": [
+     0.0284,
+     0.1613,
+     0.0625,
+     -0.0154
+    ],
+    "effN": 478,
+    "historyDays": 5977
+   },
+   "hy_oas": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0159,
+    "ciLow": -0.2406,
+    "ciHigh": 0.1947,
+    "subperiods": [
+     0.0427,
+     -0.217,
+     null,
+     0.2759
+    ],
+    "effN": 79,
+    "historyDays": 1040
+   },
+   "vix": {
+    "votes": false,
+    "reason": "IC positive in 1 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0537,
+    "ciLow": -0.0461,
+    "ciHigh": 0.1457,
+    "subperiods": [
+     0.1909,
+     -0.0127,
+     -0.0112,
+     -0.0015
+    ],
+    "effN": 424,
+    "historyDays": 5977
+   },
+   "equity_trend": {
+    "votes": false,
+    "reason": "IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": 0.0475,
+    "ciLow": -0.0649,
+    "ciHigh": 0.1491,
+    "subperiods": [
+     0.1533,
+     -0.1026,
+     0.1876,
+     -0.1704
+    ],
+    "effN": 343,
+    "historyDays": 5977
+   },
+   "funding": {
+    "votes": false,
+    "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": null,
+    "ciLow": null,
+    "ciHigh": null,
+    "subperiods": [],
+    "effN": null,
+    "historyDays": 0
+   },
+   "oi_price": {
+    "votes": false,
+    "reason": "history 67 days, needs 730; IC positive in 2 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": -0.0833,
+    "ciLow": -0.314,
+    "ciHigh": 0.0126,
+    "subperiods": [
+     0.0373,
+     -0.4082,
+     -0.3572,
+     0.0174
+    ],
+    "effN": 67,
+    "historyDays": 67
+   },
+   "basis": {
+    "votes": false,
+    "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+    "ic": null,
+    "ciLow": null,
+    "ciHigh": null,
+    "subperiods": [],
+    "effN": null,
+    "historyDays": 0
+   },
+   "fng": {
+    "votes": false,
+    "reason": "95% interval not entirely above 0",
+    "ic": -0.0196,
+    "ciLow": -0.1361,
+    "ciHigh": 0.1154,
+    "subperiods": [
+     0.2016,
+     -0.2178,
+     0.1079,
+     0.0209
+    ],
+    "effN": 241,
+    "historyDays": 3220
+   }
+  },
+  "composite_gate": {
+   "votes": false,
+   "reason": "history 0 days, needs 730; IC positive in 0 of 4 sub-periods; 95% interval not entirely above 0",
+   "ic": null,
+   "ciLow": null,
+   "ciHigh": null,
+   "subperiods": [],
+   "effN": null,
+   "historyDays": 0
+  },
+  "forward": {
+   "days": 2,
+   "matured": 0,
+   "ic": null,
+   "ci": null
+  }
  }
 }
