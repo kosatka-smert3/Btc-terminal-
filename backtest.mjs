@@ -62,7 +62,7 @@ const tidy = rows => [...new Map(rows.filter(r => Number.isFinite(r.v) && Number
 const floor = t => Math.floor(t / DAY) * DAY;
 
 // ---------- loaders (3.2 order, one whole source per series, R-05) ----------
-function loaders(env, now) {
+function loaders(env, now, dir) {
   const memo = new Map();
   const once = (k, f) => memo.get(k) ?? memo.set(k, f()).get(k);
 
@@ -81,10 +81,10 @@ function loaders(env, now) {
     const maps = rest.map(l => new Map(l.map(r => [r.d, r.v])));
     return a.filter(r => maps.every(m => m.has(r.d))).map(r => ({ ...r, v: fn(r.v, ...maps.map(m => m.get(r.d))) }));
   };
+  // FeeTotUSD is refused to the Community tier (HTTP 403): fees = FeeTotNtv x PriceUSD.
   const cmRevenue = async () => {
     const iss = await cm('IssTotUSD');
-    try { return combine(iss, [await cm('FeeTotUSD')], (a, b) => a + b); }
-    catch { return combine(iss, [await cm('FeeTotNtv'), await cm('PriceUSD')], (a, f, p) => a + f * p); }
+    return combine(iss, [await cm('FeeTotNtv'), await cm('PriceUSD')], (i, f, p) => i + f * p);
   };
   const coinbase = async () => {
     const rows = [];
@@ -99,11 +99,22 @@ function loaders(env, now) {
     'https://api.blockchain.info/charts/miners-revenue?timespan=all&format=json&sampled=false', { gap: 1000 }))
     .values.map(p => bar(floor(p.x * 1000), num(p.y))));
 
+  // Same series by two routes: the keyed API, then the public CSV download.
   const fred = (id, isBar) => async () => {
-    if (!env.FRED_API_KEY) throw new Error('FRED: no API key');
-    const j = await http('https://api.stlouisfed.org/fred/series/observations' +
-      `?series_id=${id}&api_key=${env.FRED_API_KEY}&file_type=json&observation_start=2009-01-01`, { gap: 600 });
-    return tidy(j.observations.map(o => isBar ? bar(Date.parse(o.date), num(o.value)) : obs(o.date, num(o.value))));
+    const row = (d, v) => isBar ? bar(Date.parse(d), num(v)) : obs(d, num(v));
+    let first;
+    try {
+      if (!env.FRED_API_KEY) throw new Error('FRED: no API key');
+      const j = await http('https://api.stlouisfed.org/fred/series/observations' +
+        `?series_id=${id}&api_key=${env.FRED_API_KEY}&file_type=json&observation_start=2009-01-01`, { gap: 600 });
+      return tidy(j.observations.map(o => row(o.date, o.value)));
+    } catch (e) { first = e; }
+    try {
+      const text = await http(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=2009-01-01`,
+        { as: 'text', gap: 600 });
+      return tidy(text.trim().split('\n').slice(1).map(l => l.split(','))
+        .filter(c => /^\d{4}-\d{2}-\d{2}$/.test(c[0])).map(([d, v]) => row(d, v)));
+    } catch { throw first; }
   };
   const treasury = (kind, field) => async () => {
     const rows = [];
@@ -134,7 +145,8 @@ function loaders(env, now) {
   };
   const yahoo = sym => async () => {
     const j = await http(`https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d` +
-      `&period1=${Date.parse('2009-01-01') / 1000}&period2=${floor(now) / 1000}`, { gap: 1000 });
+      `&period1=${Date.parse('2009-01-01') / 1000}&period2=${floor(now) / 1000}`,
+      { gap: 1000, headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0 Safari/537.36' } });
     const r = j.chart.result[0], off = r.meta.gmtoffset ?? 0;
     return tidy(r.timestamp.map((ts, i) => bar(floor((ts + off) * 1000), num(r.indicators.quote[0].close[i]))));
   };
@@ -150,7 +162,7 @@ function loaders(env, now) {
     .data.map(x => bar(floor(x.timestamp * 1000), num(x.value))));
 
   const fundingFile = async () => {
-    const rows = JSON.parse(await readFile('data/funding_daily.json', 'utf8'));
+    const rows = JSON.parse(await readFile(`${dir}/funding_daily.json`, 'utf8'));
     return tidy(rows.map(r => bar(Date.parse(r.d), num(r.v))));
   };
   const krakenFunding = async () => {
@@ -183,7 +195,8 @@ function loaders(env, now) {
   return [
     ['btc_close', 1420, [['Coin Metrics', () => cm('PriceUSD')], ['Coinbase', coinbase]]],
     ['mvrv', 2, [['Coin Metrics', () => cm('CapMVRVCur')]]],
-    ['revenue', 365, [['Coin Metrics', cmRevenue], ['Blockchain.com', chain]]],
+    ['revenue', 365, [['Coin Metrics', cmRevenue], ['Blockchain.com', chain],
+      ['Coin Metrics (issuance only, fees excluded)', () => cm('IssTotUSD')]]],
     ['walcl', 169, [['FRED', fred('WALCL')]]],
     ['wdtgal', 169, [['FRED', fred('WDTGAL')], ['FiscalData', fiscal]]],
     ['rrp', 169, [['FRED', fred('RRPONTSYD')], ['New York Fed', nyfed]]],
@@ -202,9 +215,9 @@ function loaders(env, now) {
   ];
 }
 
-export async function loadData(env, now) {
+export async function loadData(env, now, dir = 'data') {
   const notes = [], series = {}, sources = {};
-  for (const [id, min, chain] of loaders(env, now)) {
+  for (const [id, min, chain] of loaders(env, now, dir)) {
     for (const [name, load] of chain) {
       try {
         const rows = (await load()).filter(r => r.t <= now);
@@ -236,6 +249,20 @@ function usableTime(id, t) {
 }
 
 export const VOTING = Object.values(CONFIG.layers).flatMap(c => Object.values(c).flat());
+const INPUTS = {
+  mvrv: ['mvrv'], mayer: ['btc_close'], regime: ['btc_close'], puell: ['revenue'],
+  netliq: ['walcl', 'wdtgal', 'rrp'], stablecoins: ['stablecoins'], dgs2: ['dgs2'], dfii10: ['dfii10'],
+  dxy: ['dxy'], hy_oas: ['hy_oas'], vix: ['vix', 'vix3m'], equity_trend: ['sp500', 'nasdaq'],
+  funding: ['funding'], oi_price: ['btc_close', 'oi', 'funding'], basis: ['basis'], fng: ['fng'],
+};
+// Holiday Wednesdays: the last value published at most 6 days earlier (same rule as sources.mjs).
+function weekValue(map, d) {
+  for (let k = 0; k <= 6; k++) {
+    const v = map.get(ymd(Date.parse(d) - k * DAY));
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
 
 // One record per day D, using only what was published by the close of D.
 // Note: mayer rescans its history daily inside engine.js, so this takes a while.
@@ -262,8 +289,8 @@ export function replay({ series }) {
     const closes = vals('btc_close');
     const tga = new Map(rows('wdtgal', 1200).map(r => [r.d, r.v]));
     const rrp = new Map(rows('rrp', 1600).map(r => [r.d, r.v]));
-    // Same Wednesday, as in fetcher.mjs. A missing holiday value leaves a gap (unread).
-    const weeks = rows('walcl', 169).map(r => ({ walcl: r.v, wdtgal: tga.get(r.d), rrp: rrp.get(r.d) }));
+    const weeks = rows('walcl', 169)
+      .map(r => ({ walcl: r.v, wdtgal: weekValue(tga, r.d), rrp: weekValue(rrp, r.d) }));
 
     // Close-of-day inputs: price, open interest and funding are observed at the close.
     const today = priceOn.get(d), before = priceOn.get(ymd(now - 2 * DAY));
@@ -361,6 +388,7 @@ function bootstrap(cols, block, stat) {
 const blockFor = (h, n) => Math.max(h, Math.ceil(Math.cbrt(n)));
 
 // obs: [{d, s}] = date and score. Return: trade at close D+1, exit h days later.
+// Sub-periods are four equal spans of the whole scored history, so they match on every horizon.
 function evaluate(obsList, priceOn, h) {
   const rows = [];
   for (const { d, s } of obsList) {
@@ -378,15 +406,16 @@ function evaluate(obsList, priceOn, h) {
   const up = avg(rows.map(v => Number(v.r > 0))), long = avg(dir.map(v => Number(v.s > 0)));
   const mean = ([a], k) => a / k, range = b => b && [round(b.lo), round(b.hi)];
   const sub = [];
+  const scored = obsList.filter(o => Number.isFinite(o.s));
   if (n) {
-    const first = Date.parse(rows[0].d), span = Date.parse(rows.at(-1).d) - first + DAY;
+    const first = Date.parse(scored[0].d), span = Date.parse(scored.at(-1).d) - first + DAY;
     for (let k = 0; k < PARAMS.subPeriods; k++) {
       const part = rows.filter(v => Math.floor((Date.parse(v.d) - first) * PARAMS.subPeriods / span) === k);
       sub.push(round(spearman(part.map(v => v.s), part.map(v => v.r))));
     }
   }
   return {
-    n, nEffective: boot?.variance > 0 ? Math.min(n, Math.round(1 + 1 / boot.variance)) : null,
+    n, historyDays: scored.length, nEffective: boot?.variance > 0 ? Math.min(n, Math.round(1 + 1 / boot.variance)) : null,
     ic: round(ic), ci: range(boot), subPeriods: sub,
     hitRate: round(avg(hits)), hitCi: range(bootstrap([hits], block, mean)),
     baseRate: dir.length ? round(up * long + (1 - up) * (1 - long)) : null,
@@ -396,15 +425,17 @@ function evaluate(obsList, priceOn, h) {
 
 export function evaluateGate(result) {
   const g = PARAMS.gate, reasons = [];
+  const days = result?.historyDays ?? result?.n ?? 0;
   const positive = (result?.subPeriods ?? []).filter(v => v > 0).length;
-  if (!(result?.n >= g.minDays)) reasons.push(`history ${result?.n ?? 0} days, needs ${g.minDays}`);
+  if (days < g.minDays) return { votes: false, reason: `history ${days} days, needs ${g.minDays}` };
   if (positive < g.minPositive) reasons.push(`IC positive in ${positive} of ${PARAMS.subPeriods} sub-periods`);
   if (!(result?.ci?.[0] > 0)) reasons.push('95% interval not entirely above 0');
   return { votes: !reasons.length, reason: reasons.join('; ') || 'passes' };
 }
+// historyDays = days the signal was read (same on every horizon); pairs = days with a forward return.
 const gateEntry = r => ({
   ...evaluateGate(r), ic: r.ic, ciLow: r.ci?.[0] ?? null, ciHigh: r.ci?.[1] ?? null,
-  subperiods: r.subPeriods, effN: r.nEffective, historyDays: r.n,
+  subperiods: r.subPeriods, effN: r.nEffective, historyDays: r.historyDays, pairs: r.n,
 });
 const horizons = (list, priceOn) => Object.fromEntries(PARAMS.horizons.map(h => [h, evaluate(list, priceOn, h)]));
 
@@ -488,19 +519,43 @@ function strategies(path, priceOn) {
 // ---------- forward log and badge ----------
 export async function readLog(dir) {
   let lines = [];
-  try { lines = (await readFile(`${dir}/forward_log.csv`, 'utf8')).split(/\r?\n/).filter(Boolean); }
+  try { lines = (await readFile(`${dir}/forward_log.csv`, 'utf8')).replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean); }
   catch (e) { if (e.code !== 'ENOENT') throw e; }
-  const head = lines.shift()?.split(',') ?? [];
-  return lines.map(l => { const c = l.split(','); return Object.fromEntries(head.map((h, i) => [h, c[i] ?? ''])); });
+  const head = lines.shift()?.split(',').map(x => x.trim()) ?? [];
+  return lines.map(l => {
+    const c = l.split(',');
+    return Object.fromEntries(head.map((h, i) => [h, (c[i] ?? '').trim()]));
+  });
 }
+const filled = v => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
 // Also used by fetcher.mjs, so live and report share one calculation.
+// days = snapshots with this horizon's label; matured = those with a return; scored = also a composite.
 export function forwardLogStats(rows, hz, extraDays = 0) {
-  const days = rows.filter(r => r[hz.label]).length + extraDays;
-  const done = rows.filter(r => r[hz.composite] && r[`ret_${hz.h}d`]);
+  const logged = rows.filter(r => r[hz.label]);
+  const matured = logged.filter(r => filled(r[`ret_${hz.h}d`]));
+  const done = matured.filter(r => filled(r[hz.composite]));
+  const days = logged.length + extraDays;
   const x = done.map(r => Number(r[hz.composite])), y = done.map(r => Number(r[`ret_${hz.h}d`]));
   const ic = days >= PARAMS.badge.minLog ? spearman(x, y) : NaN;
   const boot = Number.isFinite(ic) ? bootstrap(icCols(x, y), blockFor(hz.h, x.length), corr) : null;
-  return { days, matured: done.length, ic: round(ic), ci: boot && [round(boot.lo), round(boot.hi)] };
+  return { days, matured: matured.length, scored: done.length, ic: round(ic), ci: boot && [round(boot.lo), round(boot.hi)] };
+}
+// Whole-log summary. A return for date D over h days fills once the close of D+h is published,
+// which is the first run on or after D+h+2 (close, then the one-day publication lag).
+export function forwardLogSummary(rows) {
+  const dated = rows.filter(r => r.date);
+  const count = h => dated.filter(r => filled(r[`ret_${h}d`])).length;
+  const due = h => {
+    const next = dated.find(r => !filled(r[`ret_${h}d`]));
+    return next ? ymd(Date.parse(next.date) + (h + 2) * DAY) : null;
+  };
+  return {
+    days: dated.length, rows: dated.length,
+    first_date: dated[0]?.date ?? null, last_date: dated.at(-1)?.date ?? null,
+    matured: Object.fromEntries(PARAMS.horizons.map(h => [`${h}d`, count(h)])),
+    next_due: Object.fromEntries(PARAMS.horizons.map(h => [`${h}d`, due(h)])),
+    by_horizon: Object.fromEntries(HORIZON_SET.map(z => [z.key, forwardLogStats(dated, z)])),
+  };
 }
 export function evidenceBadge(gate, log) {
   if (!gate.votes || log.days < PARAMS.badge.minLog || log.ci?.[1] < 0) return 'Unvalidated';
@@ -553,6 +608,10 @@ function markdown(r) {
     '## Signals: start and score counts', table(
       ['Signal', 'First read', '-2', '-1', '0', '+1', '+2'],
       Object.entries(r.signals).map(([id, s]) => [id, s.first, ...s.histogram])),
+    '## History', 'History is the number of days a signal could be read, the same on every horizon. ' +
+    'Daily forward returns do not overlap; the bootstrap block is at least the horizon.',
+    table(['Signal', 'Scored days', 'Input rows'], Object.entries(r.signals).map(([id, s]) =>
+      [id, s.gates.daily.historyDays, Object.entries(s.gates.daily.inputRows).map(([k, n]) => `${k} ${n}`).join(', ')])),
     'Manual values, pasted ETF flows and netflow: context only, Unvalidated, never used here.',
     '## Signal results', table(icHead, icRows(Object.fromEntries(
       Object.entries(r.signals).map(([id, s]) => [id, s.results])))),
@@ -585,7 +644,7 @@ export async function runBacktest({
       [id, rows.map(x => ({ ...x, t: x.t ?? Date.parse(x.d) + DAY }))]));
     data = { series, sources: {}, notes: ['fixture run'], expect: f.expect };
     now = f.now ? Date.parse(f.now) : now;
-  } else data = await loadData(env, now);
+  } else data = await loadData(env, now, dir);
 
   const { days, priceOn, oiUnread } = replay(data);
   if (!days.length) throw new Error('no BTC price history: nothing to replay');
@@ -593,7 +652,14 @@ export async function runBacktest({
   for (const id of VOTING) {
     const ok = days.filter(x => x.scores[id].status === 'ok').map(x => ({ d: x.d, s: x.scores[id].score }));
     const results = horizons(ok, priceOn);
-    const gates = Object.fromEntries(HORIZON_SET.map(z => [z.key, gateEntry(results[z.h])]));
+    const inputRows = Object.fromEntries((INPUTS[id] ?? []).map(k => [k, data.series[k]?.length ?? 0]));
+    const gates = Object.fromEntries(HORIZON_SET.map(z => {
+      const g = gateEntry(results[z.h]);
+      // Say which input is short: a 90-day warm-up turns 95 funding rows into about 6 scored days.
+      if (g.historyDays < PARAMS.gate.minDays)
+        g.reason += ` (input rows: ${Object.entries(inputRows).map(([k, n]) => `${k} ${n}`).join(', ')})`;
+      return [z.key, { ...g, inputRows }];
+    }));
     signals[id] = {
       first: ok[0]?.d ?? null, histogram: [-2, -1, 0, 1, 2].map(k => ok.filter(o => o.s === k).length),
       results, gates, votes: gates.monthly.votes, reason: gates.monthly.reason,
@@ -610,6 +676,9 @@ export async function runBacktest({
     const path = verdicts(days, new Set(voting));
     const results = composite(path);
     const compositeGate = gateEntry(results[z.h]);
+    if (!compositeGate.historyDays) compositeGate.reason = voting.length
+      ? `no composite history: ${voting.join(', ')} never give 2 readable layers`
+      : 'no composite history: no signal passed this horizon';
     const forward = forwardLogStats(log, z);
     byHorizon[z.key] = {
       horizon: z.h, voting, compositeGate, forward,
