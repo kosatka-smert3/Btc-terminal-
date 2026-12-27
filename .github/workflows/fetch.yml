@@ -60,7 +60,7 @@ jobs:
             echo '<!doctype html><meta charset="utf-8"><title>BTC terminal</title><p>Page not built yet. <a href="data/latest.json">latest.json</a></p>' > _site/index.html
           fi
           cp data/latest.json _site/data/
-          for f in data/theory_validation.json data/theory_forward_log.csv; do
+          for f in data/theory_validation.json data/theory_forward_log.csv data/forward_log.csv; do
             if [ -f "$f" ]; then cp "$f" _site/data/; fi
           done
 
