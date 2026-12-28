@@ -1,3 +1,3 @@
-date,theory_label,theory_composite,read_weight,direction,grade,state,entry_low,entry_high,sl,tp1,tp2,tp3,theory_neutral_flag,sensitivity_funding_p2_label,sensitivity_funding_m2_label,sensitivity_regime_p2_label,sensitivity_regime_m2_label
-2026-12-27,Neutral,0.135294,0.8500000000000003,none,C,DO NOT ENTER,,,,,,,,,,,
-2026-12-28,Neutral,0.067901,0.8100000000000003,none,C,DO NOT ENTER,,,,,,,1,Bullish,Neutral,Bullish,Bearish
+date,theory_label,theory_composite,read_weight,direction,grade,state,entry_low,entry_high,sl,tp1,tp2,tp3,theory_neutral_flag,sensitivity_funding_p2_label,sensitivity_funding_m2_label,sensitivity_regime_p2_label,sensitivity_regime_m2_label,short_entry_low,short_entry_high,short_sl,short_tp1,short_tp2,short_tp3,long_entry_low,long_entry_high,long_sl,long_tp1,long_tp2,long_tp3,atr14
+2026-12-27,Neutral,0.135294,0.8500000000000003,none,C,DO NOT ENTER,,,,,,,,,,,,,,,,,,,,,,,,
+2026-12-28,Neutral,0.067901,0.8100000000000003,none,C,DO NOT ENTER,,,,,,,1,Bullish,Neutral,Bullish,Bearish,,,,,,,,,,,,,
