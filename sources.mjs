@@ -110,6 +110,7 @@ const def = ([key, chain, cross, lag, unit, staleDays = 5, range = [null, null]]
   };
 };
 const Y = [-1, 12], P = [0, null];
+const A20_KEYS = new Set(['vix', 'vix3m', 'sp500', 'nasdaq', 'ndx', 'eurusd', 'usdjpy', 'gbpusd', 'btc_ohlcv']);
 
 export const SOURCES_CONFIG = [
   ['btc_close', ['cm', 'coinbase', 'kraken'], [], 'day', 'USD'],
@@ -147,15 +148,18 @@ export const SOURCES_CONFIG = [
   ['ig_oas', ['fred'], [], 'bday', '%', 5, [0, 25]],
   ['dxy', ['yahoo'], [], 'day', 'index'],
   ['dtwexbgs', ['fred'], [], 'mon', 'index'],
-  ['vix', ['yahoo', 'fred', 'cboe'], [], 'day', 'index'],
-  ['vix3m', ['yahoo', 'cboe', 'fred'], [], 'day', 'index'],
-  ['sp500', ['yahoo', 'fred'], [], 'day', 'index'],
-  ['nasdaq', ['yahoo', 'fred'], [], 'day', 'index'],
-  ['ndx', ['yahoo', 'fred'], [], 'day', 'index', 5, P],
-  ['eurusd', ['yahoo', 'frankfurter'], [], 'day', 'rate'],
-  ['usdjpy', ['yahoo', 'frankfurter'], [], 'day', 'rate'],
-  ['gbpusd', ['yahoo', 'frankfurter'], [], 'day', 'rate'],
+  // A-20: Yahoo is the last fallback for these (HTTP 429 on GitHub runners).
+  ['vix', ['fred', 'cboe', 'yahoo'], [], 'day', 'index'],
+  ['vix3m', ['cboe', 'fred', 'yahoo'], [], 'day', 'index'],
+  ['sp500', ['fred', 'yahoo'], [], 'day', 'index'],
+  ['nasdaq', ['fred', 'yahoo'], [], 'day', 'index'],
+  ['ndx', ['fred', 'yahoo'], [], 'day', 'index', 5, P],
+  ['eurusd', ['frankfurter', 'yahoo'], [], 'day', 'rate'],
+  ['usdjpy', ['frankfurter', 'yahoo'], [], 'day', 'rate'],
+  ['gbpusd', ['frankfurter', 'yahoo'], [], 'day', 'rate'],
   ['move', ['yahoo'], [], 'day', 'index'],
+  // A-20: daily candles for true-range ATR. 'obs': a candle is published when it closes.
+  ['btc_ohlcv', ['coinbase', 'kraken'], [], 'obs', 'USD', 2, P],
 ].map(def);
 
 // ---------- transport ----------
@@ -410,6 +414,31 @@ function makeAdapters({ get }, env, now) {
   }
   for (const key of ['vix', 'vix3m']) CHAINS[key].cboe = () => cboe(key);
   for (const key of ['eurusd', 'usdjpy', 'gbpusd']) CHAINS[key].frankfurter = () => frankfurter(key);
+
+  // A-20: closed daily candles {d, t, v = close, o, h, l, c}; today's running candle is dropped.
+  const candle = (sec, o, h, l, c) => ({ ...bar(sec * 1000, num(c)), o: num(o), h: num(h), l: num(l), c: num(c) });
+  const closedCandles = rows => tidy(rows.filter(r => r.t <= today(now) && [r.o, r.h, r.l].every(Number.isFinite)));
+  CHAINS.btc_ohlcv = {
+    coinbase: async () => {
+      const rows = [];
+      for (let k = 0; k < 3 && rows.length < 60; k++) {
+        const end = today(now) - k * 300 * DAY;
+        const j = await get('coinbase', 'https://api.exchange.coinbase.com/products/BTC-USD/candles' +
+          `?granularity=86400&start=${iso(end - 300 * DAY)}&end=${iso(end - DAY)}`);
+        if (!j.length) break;
+        // Coinbase order: [time, low, high, open, close, volume]
+        rows.push(...j.map(c => candle(c[0], c[3], c[2], c[1], c[4])));
+      }
+      return closedCandles(rows);
+    },
+    kraken: async () => {
+      const j = await get('kraken', 'https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1440');
+      if (j.error?.length) throw new Error('Kraken: API error');
+      const k = Object.keys(j.result).find(x => x !== 'last');
+      // Kraken order: [time, open, high, low, close, ...]
+      return closedCandles(j.result[k].map(c => candle(c[0], c[1], c[2], c[3], c[4])));
+    },
+  };
 
   return { CHAINS, kraken, cm };
 }
@@ -800,6 +829,8 @@ export async function fetchAllSources(env, nowIso) {
           status: r.status, ...(reason && { reason }), human_url,
           ...(restricted && { derivedOnly: true }), ...(r.rows && derive(daily(r.rows), unit)),
         };
+        // A-20: record which source served each swapped or new series.
+        if (r.id && A20_KEYS.has(key)) (http.stat(r.id).used_for ??= []).push(key);
         if (r.status === 'fallback') {
           const provider = r.id === 'cmiss' ? 'cm' : r.id;
           http.stat(provider).fallback_used = true;
@@ -815,6 +846,7 @@ export async function fetchAllSources(env, nowIso) {
         if (HISTORY_KEYS.includes(key)) history[key] = historyOf(r.rows, restricted, now);
         // Raw stays attached even when stale: it is shown and matures returns, never scored.
         if (key === 'basis') raw.basis = r.last.extra;
+        else if (key === 'btc_ohlcv') raw[key] = r.rows.map(({ d, o, h, l, c }) => ({ d, o, h, l, c }));
         else raw[key] = r.rows.map(({ d, t, v }) => ({ d, t, v }));
         if (r.status === 'stale') return;
         if (key === 'funding' && r.last.extra?.venues) hidden('venues', r.last.extra.venues);
