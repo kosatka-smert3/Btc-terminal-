@@ -1,0 +1,288 @@
+{
+  "generated_at": "2026-12-28T02:33:02.554Z",
+  "config_hash": "0cb4b9ea0eaf6a82de58ffb370e41306abda3e1069cb4405ed712b70e2ccb15a",
+  "disclaimer": "In-sample, theoretical weights. Not out-of-sample. Not a proven edge. Does not change validated gates.",
+  "scored": {
+    "days": 3364,
+    "first": "2017-10-12",
+    "last": "2026-12-27"
+  },
+  "horizons": {
+    "1d": {
+      "ic": 0.0261,
+      "ciLow": -0.0077,
+      "ciHigh": 0.0623,
+      "hitRate": 0.5242,
+      "baseRate": 0.5114,
+      "effN": 3198,
+      "n": 3362,
+      "subperiods": [
+        0.055,
+        0.0166,
+        0.0325,
+        -0.0086
+      ]
+    },
+    "7d": {
+      "ic": 0.0509,
+      "ciLow": -0.03,
+      "ciHigh": 0.1357,
+      "hitRate": 0.5295,
+      "baseRate": 0.5112,
+      "effN": 579,
+      "n": 3356,
+      "subperiods": [
+        0.0845,
+        0.1417,
+        0.0369,
+        -0.072
+      ]
+    },
+    "14d": {
+      "ic": 0.0508,
+      "ciLow": -0.0556,
+      "ciHigh": 0.1536,
+      "hitRate": 0.5316,
+      "baseRate": 0.5168,
+      "effN": 354,
+      "n": 3349,
+      "subperiods": [
+        0.1122,
+        0.1604,
+        0.0329,
+        -0.118
+      ]
+    },
+    "28d": {
+      "ic": 0.0513,
+      "ciLow": -0.102,
+      "ciHigh": 0.19,
+      "hitRate": 0.5266,
+      "baseRate": 0.5221,
+      "effN": 175,
+      "n": 3335,
+      "subperiods": [
+        0.1406,
+        0.1814,
+        0.0363,
+        -0.2004
+      ]
+    }
+  },
+  "signal_diagnostics": [
+    {
+      "id": "regime",
+      "readDays": 3612,
+      "meanScore": 0.8244739756367664,
+      "ic28d": 0.0706
+    },
+    {
+      "id": "funding",
+      "readDays": 8,
+      "meanScore": -0.125,
+      "ic28d": null
+    },
+    {
+      "id": "fng",
+      "readDays": 3250,
+      "meanScore": 0.04123076923076923,
+      "ic28d": -0.0204
+    },
+    {
+      "id": "dxy",
+      "readDays": 0,
+      "meanScore": null,
+      "ic28d": null
+    },
+    {
+      "id": "dgs2",
+      "readDays": 6006,
+      "meanScore": -0.024975024975024976,
+      "ic28d": 0.0086
+    },
+    {
+      "id": "dfii10",
+      "readDays": 6006,
+      "meanScore": -0.035464535464535464,
+      "ic28d": 0.0118
+    },
+    {
+      "id": "hy_oas",
+      "readDays": 1070,
+      "meanScore": -0.03551401869158879,
+      "ic28d": -0.0112
+    },
+    {
+      "id": "vix",
+      "readDays": 6007,
+      "meanScore": 0.16147827534543033,
+      "ic28d": 0.0532
+    },
+    {
+      "id": "equity_trend",
+      "readDays": 3364,
+      "meanScore": 0.5894768133174791,
+      "ic28d": 0.032
+    },
+    {
+      "id": "netliq",
+      "readDays": 3663,
+      "meanScore": -0.05105105105105105,
+      "ic28d": 0.1467
+    },
+    {
+      "id": "stablecoins",
+      "readDays": 3285,
+      "meanScore": 0.3796042617960426,
+      "ic28d": 0.1163
+    },
+    {
+      "id": "mvrv",
+      "readDays": 5991,
+      "meanScore": 0.11684192956100818,
+      "ic28d": -0.1162
+    },
+    {
+      "id": "mayer",
+      "readDays": 3619,
+      "meanScore": 0.2263056092843327,
+      "ic28d": -0.1211
+    },
+    {
+      "id": "puell",
+      "readDays": 5642,
+      "meanScore": 0.20116979794399148,
+      "ic28d": -0.0081
+    },
+    {
+      "id": "oi_price",
+      "readDays": 97,
+      "meanScore": 0.12371134020618557,
+      "ic28d": -0.0851
+    },
+    {
+      "id": "basis",
+      "readDays": 0,
+      "meanScore": null,
+      "ic28d": null
+    }
+  ],
+  "input_timeline": [
+    {
+      "id": "btc_close",
+      "first": "2010-07-18",
+      "last": "2026-12-27",
+      "rows": 6007
+    },
+    {
+      "id": "mvrv",
+      "first": "2010-07-18",
+      "last": "2026-12-26",
+      "rows": 6006
+    },
+    {
+      "id": "revenue",
+      "first": "2010-07-18",
+      "last": "2026-12-27",
+      "rows": 6007
+    },
+    {
+      "id": "walcl",
+      "first": "2009-01-07",
+      "last": "2026-12-16",
+      "rows": 937
+    },
+    {
+      "id": "wdtgal",
+      "first": "2009-01-07",
+      "last": "2026-12-16",
+      "rows": 937
+    },
+    {
+      "id": "rrp",
+      "first": "2009-12-04",
+      "last": "2026-12-24",
+      "rows": 3324
+    },
+    {
+      "id": "stablecoins",
+      "first": "2017-11-29",
+      "last": "2026-12-27",
+      "rows": 3316
+    },
+    {
+      "id": "dgs2",
+      "first": "2009-01-02",
+      "last": "2026-12-22",
+      "rows": 4495
+    },
+    {
+      "id": "dfii10",
+      "first": "2009-01-02",
+      "last": "2026-12-22",
+      "rows": 4495
+    },
+    {
+      "id": "hy_oas",
+      "first": "2023-12-26",
+      "last": "2026-12-23",
+      "rows": 786
+    },
+    {
+      "id": "vix",
+      "first": "2009-01-02",
+      "last": "2026-12-23",
+      "rows": 4556
+    },
+    {
+      "id": "vix3m",
+      "first": "2009-09-18",
+      "last": "2026-12-24",
+      "rows": 4344
+    },
+    {
+      "id": "sp500",
+      "first": "2016-12-27",
+      "last": "2026-12-23",
+      "rows": 2512
+    },
+    {
+      "id": "nasdaq",
+      "first": "2009-01-02",
+      "last": "2026-12-24",
+      "rows": 4524
+    },
+    {
+      "id": "funding",
+      "first": "2026-09-22",
+      "last": "2026-12-27",
+      "rows": 97
+    },
+    {
+      "id": "oi",
+      "first": "2022-11-17",
+      "last": "2026-12-27",
+      "rows": 1502
+    },
+    {
+      "id": "fng",
+      "first": "2018-02-01",
+      "last": "2026-12-27",
+      "rows": 3248
+    }
+  ],
+  "notes": [
+    "dxy / Yahoo: query1.finance.yahoo.com: HTTP 429",
+    "dxy: unread for the whole backtest",
+    "vix / Yahoo: query1.finance.yahoo.com: HTTP 429",
+    "vix3m / Yahoo: query1.finance.yahoo.com: HTTP 429",
+    "sp500 / Yahoo: query1.finance.yahoo.com: HTTP 429",
+    "nasdaq / Yahoo: query1.finance.yahoo.com: HTTP 429",
+    "basis: no free history of expired quarterlies; unread on every date",
+    "Binance Futures and Bybit are not requested (often blocked on GitHub runners)",
+    "Unread on every date: dxy, basis",
+    "The set of read signals changes over time; see input_timeline.",
+    "Hit rate uses the sign of the composite, including values inside the Neutral band.",
+    "Historical data is the latest revision, not what was first published."
+  ]
+}
