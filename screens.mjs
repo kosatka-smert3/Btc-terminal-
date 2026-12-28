@@ -106,6 +106,7 @@ export function attachScreens(latest, data, nowMs = Date.now()) {
   catch (e) { latest.dayPlan = unreadPlan(`not built: ${e.message}`); }
   try { latest.theory.sensitivity = sensitivity(latest.theory); } catch {}
   try { latest.alerts = alerts(latest, t); } catch {}
+  try { latest.brief = brief(latest, t); } catch {}
   return latest;
 }
 
@@ -138,8 +139,12 @@ function alerts(latest, now) {
   if (fin(F) && (F <= 20 || F >= 75)) add('fng', F <= 20 ? 'Fear and Greed very low' : 'Fear and Greed very high', F);
   if (fin(R) && (R <= -.03 || R >= .05)) add('funding', R < 0 ? 'Funding strongly negative (% per 8h)' : 'Funding strongly positive (% per 8h)', R);
   const p = latest.dayPlan;
-  if (p && !p.unread && p.entry && fin(p.price) && fin(p.atr14) && Math.max(p.entry[0] - p.price, p.price - p.entry[1], 0) <= .25 * p.atr14)
-    add('entry', 'Price is at or near the theoretical plan zone', p.price);
+  for (const side of ['short', 'long']) {
+    const x = p?.[side], d = p?.distance?.[side];
+    if (!x?.available || !d || !(d.atrX <= .25)) continue;
+    items.push({ id: 'price_near_entry', side, value: round(d.pct, 2),
+      message: `price near ${side} entry (${money((x.entryLow + x.entryHigh) / 2)}), ${d.atrX.toFixed(2)}x ATR; ${side} entry ${money(x.entryLow)}-${money(x.entryHigh)}` });
+  }
   for (const m of latest.theory?.missing || [])
     if (['dxy', 'netliq'].includes(m.id) && /stale|missing/i.test(m.reason)) add(`data_${m.id}`, `Data availability: ${m.id} is unread`, m.reason);
   const level = items.some(i => /^zone|^funding$/.test(i.id)) ? 'danger' : items.length ? 'warn' : 'info';
@@ -513,6 +518,13 @@ const DISC = 'Theoretical weighting, unproven. Validated gate is still No read. 
 export const WEIGHTS = { regime: .22, funding: .14, fng: .09, dxy: .09, dgs2: .07, dfii10: .04, hy_oas: .04, vix: .04, equity_trend: .06, netliq: .06, stablecoins: .02, mvrv: .02, mayer: .02, puell: .02, oi_price: .04, basis: .03 };
 const BANDS = ['>= +0.45 Strong bullish', '+0.15 to < +0.45 Bullish', '> -0.15 to < +0.15 Neutral', '> -0.45 to -0.15 Bearish', '<= -0.45 Strong bearish'];
 
+// Always "{id}: {reason}". A leading series name that differs from the id is kept as words.
+function missingItem(id, raw) {
+  const reason = String(raw || 'not provided').trim()
+    .replace(/^\.?([A-Za-z][\w^-]*):\s*/, (m, name) => name === id || id.endsWith(`_${name}`) ? '' : `${name} `);
+  return { id, reason, text: `${id}: ${reason}` };
+}
+
 function theory(latest, data, now) {
   // theoryScores = ungated engine scores from fetcher.mjs.
   const src = data.theoryScores ?? latest.signals_by_horizon?.daily ?? latest.signals ?? {};
@@ -521,7 +533,7 @@ function theory(latest, data, now) {
     let s = src[id];
     if (!s && data.theoryInputs?.[id]) s = scoreSignal(id, data.theoryInputs[id]);
     if (s && fin(s.score) && !['unread', 'context', 'stale'].includes(s.status)) read.push({ id, score: s.score, weight, status: s.status, note: s.manual ? 'manual' : '' });
-    else missing.push({ id, reason: s?.data_reason || s?.reason || 'not provided' });
+    else missing.push(missingItem(id, s?.data_reason || s?.reason || 'not provided'));
   }
   const readWeight = read.reduce((a, c) => a + c.weight, 0);
   // Scores run -2..+2; halve to match the -1..+1 composite of §5.2.
@@ -539,7 +551,40 @@ function theory(latest, data, now) {
 }
 
 const SESSIONS = { prep: '06:30–07:00', london: '07:00–10:00', newYork: '13:30–16:00', manage: '16:00–20:00', flatBy: '20:00' };
-const unreadPlan = reason => ({ tag: TAG, direction: 'none', state: 'DO NOT ENTER', grade: 'C', unread: true, reason, checklist: [], blocks: [{ code: 'unread', reason }], targets: [], sessions: SESSIONS });
+const round = (x, n) => Math.round(x * 10 ** n) / 10 ** n;
+const money = x => fin(x) ? '$' + Math.round(x).toLocaleString('en-US') : '—';
+const noSide = reason => ({ entryLow: null, entryHigh: null, sl: null, invalidation: null, tp1: null, tp2: null, tp3: null, rr1: null, rr2: null, rr3: null, available: false, reasonIfUnavailable: reason });
+const unreadPlan = reason => ({ tag: TAG, direction: 'none', state: 'DO NOT ENTER', state_text: reason, grade: 'C', unread: true, reason, livePrice: null, atr14: null, atr_note: null, short: noSide(reason), long: noSide(reason), distance: null, checklist: [], blocks: [{ code: 'unread', reason }], sessions: SESSIONS });
+
+// One side of the price map. s = -1 short, +1 long. Never throws.
+function sideMap(s, { price, atr, h24, l24, h7, l7 }) {
+  const short = s < 0;
+  // Structure on the entry side: the nearer of the 24h and 7d extremes beyond price.
+  const found = (short ? [h24, h7] : [l24, l7]).filter(x => fin(x) && (short ? x >= price : x <= price));
+  if (!found.length || !(atr > 0)) return noSide('no structure level or ATR');
+  const R = short ? Math.min(...found) : Math.max(...found);
+  const entryLow = R - (short ? .15 : .1) * atr, entryHigh = R + (short ? .1 : .15) * atr;
+  const mid = (entryLow + entryHigh) / 2;
+  const sl = short ? Math.max(Math.max(entryHigh, h24) + .5 * atr, mid + atr) : Math.min(Math.min(entryLow, l24) - .5 * atr, mid - atr);
+  // s is also the target direction: long targets above, short targets below.
+  const beyond = (a, b) => fin(a) && (short ? a < b : a > b);
+  const next = (x, step) => short ? (Math.ceil(x / step) - 1) * step : (Math.floor(x / step) + 1) * step;
+  const edge = short ? entryLow : entryHigh;
+  const far24 = short ? l24 : h24, far7 = short ? l7 : h7;
+  const r1 = next(edge, 500);
+  const tp1 = beyond(far24, edge) && Math.abs(far24 - edge) <= Math.abs(r1 - edge) ? far24 : r1;
+  const tp2 = beyond(far7, tp1) ? far7 : next(tp1, 500);
+  const tp3 = next(tp2, 1000);
+  if (![entryLow, entryHigh, sl, tp1, tp2, tp3].every(x => x > 0) || !beyond(tp1, edge) || !beyond(tp2, tp1) || !beyond(tp3, tp2))
+    return noSide('not enough levels beyond entry');
+  const rr = tp => Math.abs(tp - mid) / Math.abs(sl - mid);
+  const c = Math.round(R / 500) * 500;
+  return {
+    entryLow, entryHigh, sl, invalidation: `1h close ${short ? 'above' : 'below'} SL`,
+    tp1, tp2, tp3, rr1: rr(tp1), rr2: rr(tp2), rr3: rr(tp3), available: true, reasonIfUnavailable: null,
+    confluence: Math.abs(c - R) <= .25 * atr ? c : null
+  };
+}
 
 function dayPlan(latest, data, now) {
   const raw = data.raw || {}, S = data.series || {};
@@ -547,47 +592,54 @@ function dayPlan(latest, data, now) {
   const bars = id => (ok(id) && Array.isArray(raw[id]) ? raw[id] : [])
     .map(r => ({ v: num(r.v), t: new Date(r.t ?? r.d).getTime() })).filter(r => r.v > 0 && r.t <= now).sort((a, b) => a.t - b.t);
   const daily = bars('btc_close'), intra = bars('btc');
-  if (daily.length < 15) return unreadPlan('fewer than 15 daily closes for ATR14');
-  const last15 = daily.slice(-15);
-  if (last15[14].t - last15[0].t > 16 * DAY) return unreadPlan('gaps in daily closes');
-  // Sources supply closes only, so this is a close-to-close range: narrower than a true ATR.
-  const atr = mean(last15.slice(1).map((r, i) => Math.abs(r.v - last15[i].v)));
-  const tick = intra.at(-1), price = (tick ?? daily.at(-1)).v, priceAt = (tick ?? daily.at(-1)).t;
-  if (!(atr > 0)) return unreadPlan('ATR14 is zero');
-  const day = intra.filter(r => r.t > now - DAY).map(r => r.v);
-  const d24 = day.length >= 80 ? day : [...daily.slice(-2).map(r => r.v), ...day, price];
-  const d7 = [...daily.slice(-7).map(r => r.v), ...d24];
-  const h24 = Math.max(...d24), l24 = Math.min(...d24), h7 = Math.max(...d7), l7 = Math.min(...d7);
-  const from = day.length >= 80 ? '15m closes' : 'daily closes';
-  const label = latest.theory.label;
-  const dir = label.includes('Bearish') || label.includes('bearish') ? -1 : label.includes('Bullish') || label.includes('bullish') ? 1 : 0;
-  const base = { tag: TAG, direction: dir < 0 ? 'short' : dir > 0 ? 'long' : 'none', price, price_at: new Date(priceAt).toISOString(), atr14: atr, atr_note: 'ATR14 from daily closes only (no highs/lows): likely narrower than true ATR, so stops may be too tight.', levels: { h24, l24, h7, l7, from }, sessions: SESSIONS, generated_at: latest.generated_at };
+  const today = Date.parse(iso(now));
+  const ohlc = (ok('btc_ohlcv') && Array.isArray(raw.btc_ohlcv) ? raw.btc_ohlcv : [])
+    .map(r => ({ d: r.d, o: num(r.o), h: num(r.h), l: num(r.l), c: num(r.c) }))
+    .filter(r => r.h >= r.l && r.l > 0 && r.c > 0 && Date.parse(r.d) < today).sort((a, b) => a.d < b.d ? -1 : 1);
 
+  let atr = null, atrNote = null;
+  if (ohlc.length >= 2) {
+    const w = ohlc.slice(-15);
+    atr = mean(w.slice(1).map((r, i) => Math.max(r.h - r.l, Math.abs(r.h - w[i].c), Math.abs(r.l - w[i].c))));
+    atrNote = w.length < 15 ? `true-range ATR from ${w.length - 1} days (short history)` : 'true-range ATR14';
+  } else {
+    const w = daily.slice(-15);
+    if (w.length < 15) return unreadPlan('no OHLC candles and fewer than 15 daily closes for ATR14');
+    if (w[14].t - w[0].t > 16 * DAY) return unreadPlan('gaps in daily closes');
+    atr = mean(w.slice(1).map((r, i) => Math.abs(r.v - w[i].v)));
+    atrNote = 'close-based ATR: no daily high/low available, likely narrower than true ATR';
+  }
+  const tick = intra.at(-1), last = tick ?? daily.at(-1) ?? (ohlc.length ? { v: ohlc.at(-1).c, t: Date.parse(ohlc.at(-1).d) + DAY } : null);
+  if (!last || !(atr > 0)) return unreadPlan('no price or ATR14 is zero');
+  const price = last.v, priceAt = last.t;
+
+  const day = intra.filter(r => r.t > now - DAY).map(r => r.v);
+  const full = day.length >= 80;
+  const d24 = full ? day : [...(ohlc.length ? [ohlc.at(-1).h, ohlc.at(-1).l] : daily.slice(-2).map(r => r.v)), ...day, price];
+  const d7 = [...(ohlc.length ? ohlc.slice(-7).flatMap(r => [r.h, r.l]) : daily.slice(-7).map(r => r.v)), ...day, price];
+  const h24 = Math.max(...d24), l24 = Math.min(...d24), h7 = Math.max(...d7, h24), l7 = Math.min(...d7, l24);
+  const from = `24h from ${full ? '15m closes' : ohlc.length ? 'last daily candle' : 'daily closes'}; 7d from ${ohlc.length ? 'daily highs and lows' : 'daily closes'}`;
+
+  const label = latest.theory.label;
+  const dir = /bearish/i.test(label) ? -1 : /bullish/i.test(label) ? 1 : 0;
+  const map = { price, atr, h24, l24, h7, l7 };
+  const short = sideMap(-1, map), long = sideMap(1, map);
+  const dist = (x, side) => {
+    if (!x.available) return null;
+    const mid = (x.entryLow + x.entryHigh) / 2;
+    return { pct: (mid - price) / price * 100, atrX: Math.abs(mid - price) / atr, direction: mid >= price ? 'above' : 'below' };
+  };
+  const distance = { short: dist(short), long: dist(long), livePrice: price, asOf: new Date(priceAt).toISOString() };
+
+  const active = dir < 0 ? short : dir > 0 ? long : null;
+  const side = dir < 0 ? 'short' : 'long';
   const score = id => latest.theory.contributions.find(c => c.id === id)?.score;
   const funding = ok('funding') ? num(raw.funding?.at(-1)?.v) : NaN;
   const oi = ok('oi') && fin(S.oi.change_24h_pct) ? S.oi.change_24h_pct : null;
   const prior = intra.filter(r => r.t <= now - DAY).at(-1)?.v;
   const dp = prior ? pct(price, prior) : null;
   const squeeze = fin(funding) && (dir < 0 ? funding <= -.03 : dir > 0 && funding >= .05);
-
-  let entry = null, sl = null, targets = [], edge = null;
-  if (dir) {
-    const edgeLevel = dir < 0 ? h24 : l24;
-    entry = dir < 0 ? [edgeLevel - .15 * atr, edgeLevel + .1 * atr] : [edgeLevel - .1 * atr, edgeLevel + .15 * atr];
-    const ref = price >= entry[0] && price <= entry[1] ? price : (entry[0] + entry[1]) / 2;
-    sl = dir < 0 ? Math.max(entry[1] + .5 * atr, h24 + .5 * atr, ref + atr) : Math.min(entry[0] - .5 * atr, l24 - .5 * atr, ref - atr);
-    const beyond = (a, b) => dir < 0 ? a < b : a > b;
-    const round = (x, step) => dir < 0 ? (Math.ceil(x / step) - 1) * step : (Math.floor(x / step) + 1) * step;
-    let prev = dir < 0 ? entry[0] : entry[1];
-    for (const [name, level, why, step] of [['TP1', dir < 0 ? l24 : h24, `24h ${dir < 0 ? 'low' : 'high'}`, 500], ['TP2', dir < 0 ? l7 : h7, `7d ${dir < 0 ? 'low' : 'high'}`, 500], ['TP3', NaN, '', 1000]]) {
-      const use = beyond(level, prev);
-      prev = use ? level : round(prev, step);
-      targets.push({ name, price: prev, reason: use ? why : `round ${step} level`, rr: Math.abs(prev - ref) / Math.abs(ref - sl) });
-    }
-    edge = Math.max(entry[0] - price, price - entry[1], 0);
-    base.entryReason = `around the 24h ${dir < 0 ? 'high' : 'low'} (${from})`;
-    base.slReason = `0.5 ATR beyond the zone and 24h extreme, at least 1 ATR from entry`;
-  }
+  const edge = active?.available ? Math.max(active.entryLow - price, price - active.entryHigh, 0) : null;
 
   const utcNow = new Date(now), mins = utcNow.getUTCHours() * 60 + utcNow.getUTCMinutes();
   const session = (mins >= 420 && mins < 600) || (mins >= 810 && mins < 960);
@@ -604,17 +656,75 @@ function dayPlan(latest, data, now) {
     check('data', 'Price, ATR and bias complete', !!dir)
   ];
   const blocks = [], block = (code, reason) => blocks.push({ code, reason });
-  if (!dir) block('theory', `Theory label is ${label}`);
   const opposite = dir < 0 ? l24 : h24;
-  if (dir && edge > .5 * atr && Math.abs(price - opposite) > .5 * atr) block('midrange', 'Price is mid-range');
+  if (dir && !active.available) block('levels', active.reasonIfUnavailable);
+  if (edge != null && edge > .5 * atr && Math.abs(price - opposite) > .5 * atr) block('midrange', 'Price is mid-range');
   if (squeeze) block('funding', dir < 0 ? 'Funding <= -0.03%: short squeeze risk' : 'Funding >= +0.05%: longs crowded');
   if (!session) block('session', 'Outside entry windows (no new entries)');
   if (!tick || now - priceAt > 36e5) block('stale', 'No price from the last hour');
-  if (dir && (price - sl) * dir <= 0) block('invalid', 'Price is beyond the stop');
+  if (active?.available && (price - active.sl) * dir <= 0) block('invalid', 'Price is beyond the stop');
 
   const yes = checklist.filter(c => c.ok === true).length, readable = checklist.filter(c => c.ok !== null).length;
   const is = k => checklist.find(c => c.key === k).ok === true;
   const grade = !blocks.length && is('trend') && is('edge') ? (yes >= 5 && is('session') ? 'A' : 'B') : 'C';
-  const state = blocks.length ? 'DO NOT ENTER' : edge === 0 && grade !== 'C' && !weekend ? 'ENTER' : 'WAIT';
-  return { ...base, entry, sl, targets, invalidation: dir ? `1h close ${dir < 0 ? 'above' : 'below'} the stop invalidates.` : null, checklist, met: yes, readable, blocks, caution: weekend ? 'Weekend: thin liquidity. Reduce size; waiting is preferred.' : null, grade, state };
+  let state = 'WAIT', stateText = '';
+  if (!dir) stateText = 'no directional bias';
+  else if (blocks.length) { state = 'DO NOT ENTER'; stateText = blocks[0].reason; }
+  else if (edge === 0 && grade !== 'C' && !weekend) { state = 'ENTER'; stateText = `price inside ${side} entry zone`; }
+  else if (distance[side].atrX <= .25) stateText = `approaching ${side} entry`;
+
+  const ref = price => fin(price) ? price : null;
+  const sma200 = sma(daily, 200), sma200w = sma(daily, 1400);
+  return {
+    tag: TAG, direction: dir < 0 ? 'short' : dir > 0 ? 'long' : 'none', state, state_text: stateText, grade,
+    livePrice: price, price, price_at: new Date(priceAt).toISOString(), atr14: atr, atr_note: atrNote,
+    short, long, distance, levels: { h24, l24, h7, l7, from },
+    // Averages are withheld when the daily close source is licence-restricted.
+    sma: S.btc_close?.derivedOnly ? { d200: null, w200: null } : { d200: ref(sma200), w200: ref(sma200w) },
+    checklist, met: yes, readable, blocks,
+    caution: weekend ? 'Weekend: thin liquidity. Reduce size; waiting is preferred.' : null,
+    sessions: SESSIONS, generated_at: latest.generated_at
+  };
+}
+
+// ---------- daily brief: text only, built from what is already in latest ----------
+function brief(latest, now) {
+  const t = latest.theory, p = latest.dayPlan, parts = {};
+  if (t) {
+    const n = t.contributions.length;
+    parts.theory = t.composite == null ? `Theoretical ${t.label}` :
+      `Theoretical ${t.label} ${t.composite > 0 ? '+' : ''}${t.composite.toFixed(3)} (read ${Math.round(t.readWeight * 100)}%, ${n}/${n + t.missing.length})`;
+  }
+  const verdicts = [['daily', latest.verdict_daily], ['weekly', latest.verdict_weekly], ['14-day', latest.verdict_14d], ['monthly', latest.verdict]].filter(([, v]) => v?.label);
+  if (verdicts.length) parts.validated = 'Validated: ' + (verdicts.every(([, v]) => v.label === 'No read') ? 'No read' : verdicts.map(([k, v]) => `${k} ${v.label}`).join(', '));
+  const al = [];
+  for (const [key, name] of [['bottom', 'bottom'], ['top', 'top']]) {
+    const c = latest.zones?.[key];
+    if (c?.met >= 5) al.push(`${name} zone ${c.met}/${c.readable}`);
+  }
+  for (const i of latest.alerts?.items || []) {
+    if (i.id === 'fng') al.push(`F&G ${i.value}`);
+    if (i.id === 'funding') al.push(`funding ${i.value}% per 8h`);
+    if (i.id.startsWith('data_')) al.push(`${i.id.slice(5)} unread`);
+    if (i.id === 'price_near_entry') al.push(`price near ${i.side} entry`);
+  }
+  if (al.length) parts.alerts = 'Alerts: ' + al.join(', ');
+  if (p?.unread) parts.plan = `Day plan unread: ${p.reason}`;
+  else if (p) {
+    const d = new Date(now), m = d.getUTCHours() * 60 + d.getUTCMinutes();
+    const open = (m >= 420 && m < 600) || (m >= 810 && m < 960);
+    const wait = m < 420 ? 420 - m : m < 810 ? 810 - m : 1860 - m;
+    const when = open ? 'entry window open' : `${m >= 600 && m < 810 ? 'New York' : 'London'} in ${wait >= 60 ? Math.floor(wait / 60) + 'h ' : ''}${wait % 60}m`;
+    const where = ['short', 'long'].filter(s => p.distance?.[s])
+      .map(s => `${s} entry ${Math.abs(p.distance[s].pct).toFixed(1)}% ${p.distance[s].direction}`);
+    parts.plan = `Day plan (${d.toISOString().slice(11, 16)} UTC): ${p.state}, ${when}; price ${money(p.livePrice)}` + (where.length ? `, ${where.join(', ')}` : '');
+  }
+  if (t?.missing.length) parts.missing = 'Missing: ' + t.missing.map(m => {
+    const code = m.reason.match(/([A-Za-z. ]+?):? HTTP (\d+)/);
+    return `${m.id} ${code ? `(${code[1].trim()} ${code[2]})` : /stale/i.test(m.reason) ? 'stale' : 'unread'}`;
+  }).join(', ');
+  const days = latest.forward_log?.days;
+  if (fin(days)) parts.forwardLog = `Forward log ${days}/90 days`;
+  const body = ['theory', 'validated', 'alerts', 'plan', 'missing', 'forwardLog'].map(k => parts[k]).filter(Boolean).join('. ');
+  return { text: `${iso(now)}: ${body}.`, parts };
 }
