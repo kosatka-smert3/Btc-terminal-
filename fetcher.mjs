@@ -275,6 +275,70 @@ export function scrub(x) {
   return out;
 }
 
+// ---------- 7-day source health ----------
+export const HEALTH_HEAD = ['date', 'source', 'last_success', 'age_hours', 'errors_24h', 'fallback_used', 'notes'];
+// Commas, quotes and line breaks would break the CSV.
+const plain = s => String(s ?? '').replace(/[,"\r\n]+/g, ';').slice(0, 200);
+const hoursSince = (at, nowMs) => at ? Math.max(0, Math.round((nowMs - Date.parse(at)) / HOUR * 100) / 100) : '';
+const newest = list => list.filter(x => Number.isFinite(Date.parse(x))).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? '';
+
+// quality describes ONE run, so last success and errors are merged with the stored rows.
+// errors_24h in the file is the highest single-run count seen that day.
+export function sourceHealth(lines, quality, nowMs, due) {
+  const today = isoDay(nowMs);
+  const rows = parse(lines, HEALTH_HEAD);
+  const view = [...rows];
+  let stored = [...rows], changed = false;
+  for (const [name, q] of Object.entries(quality ?? {})) {
+    const source = plain(name);
+    const old = rows.find(r => r.date === today && r.source === source);
+    const last = newest([q?.last_success, ...rows.filter(r => r.source === source).map(r => r.last_success)]);
+    const errors = Number(q?.errors_24h ?? q?.errors) || 0;
+    const fallback = typeof q?.fallback === 'string' && !['none', 'unread', ''].includes(q.fallback) ? plain(q.fallback) : 'none';
+    const note = plain([].concat(q?.notes ?? []).join(' | '));
+    const row = {
+      date: today, source, last_success: last, age_hours: cell(hoursSince(last, nowMs)),
+      errors_24h: String(Math.max(errors, Number(old?.errors_24h) || 0)),
+      fallback_used: fallback !== 'none' ? fallback : old?.fallback_used || 'none',
+      notes: errors > 0 || !old ? note : old.notes,
+    };
+    const at = view.indexOf(old);
+    if (at >= 0) view[at] = row; else view.push(row);
+    // Rewrite only on a real change (or a success 6 h newer), so the 15-minute runs do not each commit.
+    const material = !old || errors > (Number(old.errors_24h) || 0) || row.fallback_used !== old.fallback_used ||
+      (last && (!old.last_success || Date.parse(last) - Date.parse(old.last_success) >= 6 * HOUR));
+    if (due && material) {
+      stored = [...stored.filter(r => !(r.date === today && r.source === source)), row];
+      changed = true;
+    }
+  }
+  if (due) stored = stored.filter(r => r.date >= isoDay(nowMs - 59 * DAY));
+
+  const from = isoDay(nowMs - 6 * DAY), summary = {};
+  for (const source of new Set(view.map(r => r.source))) {
+    const all = view.filter(r => r.source === source).sort((a, b) => a.date < b.date ? -1 : 1);
+    const week = all.filter(r => r.date >= from && r.date <= today);
+    if (!week.length) continue;
+    const lastSuccess = newest(all.map(r => r.last_success));
+    const age = hoursSince(lastSuccess, nowMs);
+    const current = Object.entries(quality ?? {}).find(([n]) => plain(n) === source)?.[1];
+    const failing = Number(current ? current.errors_24h ?? current.errors : week.at(-1).errors_24h) > 0;
+    const errorDays = week.filter(r => Number(r.errors_24h) > 0).length;
+    const fallbackDays = week.filter(r => r.fallback_used !== 'none').length;
+    // A fallback that simply was not needed lately has errors on no run, so it is not "down".
+    const down = failing && !(age !== '' && age <= 24);
+    const degraded = down || errorDays >= 2 || fallbackDays >= 3;
+    summary[source] = {
+      days_present_7d: week.length, days_with_errors_7d: errorDays, fallback_days_7d: fallbackDays,
+      last_success: lastSuccess || null, last_age_hours: age === '' ? null : age,
+      degraded, status: down ? 'down' : degraded ? 'degraded' : 'healthy', notes: week.at(-1).notes,
+    };
+  }
+  const out = [HEALTH_HEAD.join(','), ...stored.sort((a, b) => a.date === b.date ? a.source.localeCompare(b.source) : a.date < b.date ? -1 : 1)
+    .map(r => HEALTH_HEAD.map(h => cell(r[h])).join(','))];
+  return { lines: out, summary, changed };
+}
+
 // ---------- CSV (no field contains a comma) ----------
 // `older` = an earlier header that is a prefix of `head`; its rows get empty cells once.
 async function readCsv(path, head, older) {
@@ -431,6 +495,18 @@ export async function run({
     forward_log: forwardLogSummary(rows),
   };
 
+  // A failure here never blocks the validated files, and an unreadable health file is never overwritten.
+  const healthPath = join(dir, 'source_health.csv');
+  let healthLines = null;
+  try {
+    const health = sourceHealth(await readCsv(healthPath, HEALTH_HEAD), quality, nowMs, due);
+    latest.quality_7d = health.summary;
+    if (health.changed) healthLines = health.lines;
+  } catch (e) {
+    console.error(`source health skipped: ${e.message}`);
+    try { latest.quality_7d = sourceHealth([HEALTH_HEAD.join(',')], quality, nowMs, false).summary; } catch {}
+  }
+
   data.theoryScores = signals; // ungated, theory only
   // screens.mjs must never stop latest.json from being written.
   try { attachScreens(latest, data, nowMs); }
@@ -477,6 +553,7 @@ export async function run({
     await atomicWrite(paths.history, history.join('\n') + '\n');
     await atomicWrite(paths.log, log.join('\n') + '\n');
     await atomicWrite(paths.latest, JSON.stringify(latest));
+    if (healthLines) await atomicWrite(healthPath, healthLines.join('\n') + '\n').catch(e => console.error(e.message));
     if (theoryLog) await atomicWrite(theoryPath, theoryLog.join('\n') + '\n').catch(e => console.error(e.message));
   }
   return { latest, appended: newLog, history, log };
