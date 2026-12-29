@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   theory-backtest:
@@ -20,7 +21,10 @@ jobs:
           node-version: 20
 
       - name: Theory backtest (live download)
-        run: node theory_backtest.mjs
+        shell: bash
+        run: |
+          set -o pipefail
+          node theory_backtest.mjs 2>&1 | tee run.log
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           COINALYZE_API_KEY: ${{ secrets.COINALYZE_API_KEY }}
@@ -41,3 +45,31 @@ jobs:
         with:
           name: theory-validation
           path: data/theory_validation.json
+
+      - name: Open issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          COINALYZE_API_KEY: ${{ secrets.COINALYZE_API_KEY }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: |
+          log=$(tail -n 30 run.log 2>/dev/null || echo "no log captured")
+          # Issues can be public: strip the API keys from the log tail.
+          for key in "$FRED_API_KEY" "$COINALYZE_API_KEY" "$COINGECKO_API_KEY"; do
+            if [ -n "$key" ]; then log=${log//"$key"/***}; fi
+          done
+          body=$(printf 'Run: %s\n\n```\n%s\n```\n' "$RUN_URL" "$log")
+          gh label create ops --force || true
+          open=$(gh issue list --state open --label ops --search '"theory-backtest failed" in:title' --json number,updatedAt --jq '.[0] | select(. != null) | "\(.number) \(.updatedAt)"' || true)
+          if [ -z "$open" ]; then
+            gh issue create --title "theory-backtest failed $(date -u +%F)" --label ops --body "$body" || true
+          else
+            # At most one comment per 6 hours.
+            read -r number updated <<< "$open"
+            if [ $(( $(date +%s) - $(date -d "$updated" +%s) )) -ge 21600 ]; then
+              gh issue comment "$number" --body "$body" || true
+            fi
+          fi
