@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>BTCUSD Signal Terminal v3.2</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--fg:#14171c;--mut:#59616e;--line:#d8dce3;--ok:#137a3e;--mid:#8a5d00;--bad:#b3261e;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--fg:#e8eaee;--mut:#9aa3b2;--line:#2d323c;--ok:#5fd08a;--mid:#e5b454;--bad:#ff8a80;color-scheme:dark}}
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14171c;--mut:#59616e;--line:#d8dce3;--ok:#137a3e;--mid:#8a5d00;--bad:#b3261e;--ssl:#b3261e;--stp:#8e2fa8;--lsl:#b85c00;--ltp:#1565c0;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--fg:#e8eaee;--mut:#9aa3b2;--line:#2d323c;--ok:#5fd08a;--mid:#e5b454;--bad:#ff8a80;--ssl:#ff8a80;--stp:#d99aea;--lsl:#ffb060;--ltp:#6db3ff;color-scheme:dark}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}
 main{max-width:640px;margin:auto;padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(24px + env(safe-area-inset-bottom,0px))}
@@ -37,7 +37,11 @@ td:first-child,th:first-child{position:sticky;left:0;background:var(--card);text
 .sides .card{margin:0}
 .active{border:2px solid var(--fg)}
 @media(max-width:480px){.sides{grid-template-columns:1fr}}
-canvas{display:block;width:100%;height:260px}
+canvas{display:block;width:100%;height:360px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button[aria-pressed=false]{opacity:.55}
+.key{display:inline-block;width:16px;margin-right:4px;border-top:3px solid;vertical-align:middle}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px}
 .field{display:flex;flex-direction:column;margin:6px 0}
 .row .tag{white-space:nowrap}
 </style>
@@ -318,13 +322,13 @@ function renderBrief() {
     el('div', 'mut', 'Updated ' + (D.generated_at || 'unread')), el('div', 'mut', NOTE))] : []));
 }
 function renderAlerts() {
-  const a = D?.alerts, key = (a?.items || []).map(i => i.id + (i.side || '')).join();
+  const a = D?.alerts, key = (a?.items || []).map(i => i.id + (i.side || i.source || '')).join();
   let gone = null;
   try { gone = sessionStorage.getItem('alerts'); } catch {}
   if (!a?.items?.length || gone === key) return $('alerts').replaceChildren();
   const close = el('button', '', 'Dismiss');
   close.onclick = () => { try { sessionStorage.setItem('alerts', key); } catch {} $('alerts').replaceChildren(); };
-  const box = el('div', 'card', a.items.map(i => el('div', '', `${i.id}: ${i.message}` + (i.id === 'price_near_entry' ? '' : ` (${fmt(i.value)})`))),
+  const box = el('div', 'card', a.items.map(i => el('div', '', `${i.id}: ${i.message}` + (i.id === 'price_near_entry' || i.source ? '' : ` (${fmt(i.value)})`))),
     el('div', 'mut', NOTE), close);
   box.style.borderLeft = `8px solid var(${a.level === 'danger' ? '--bad' : a.level === 'warn' ? '--mid' : '--mut'})`;
   $('alerts').replaceChildren(box);
@@ -379,66 +383,115 @@ function sideCard(p, key) {
     [1, 2, 3].map(i => row('TP' + i, `${usd(x['tp' + i])} · R:R ${x['rr' + i].toFixed(2)}`)),
     x.confluence && el('div', 'mut', 'Round-number confluence near ' + usd(x.confluence)));
 }
-function drawChart(canvas, p, price) {
-  const closes = (D.history?.btc_close || []).slice(-60).map(r => r.v).filter(v => v > 0);
+// ---------- chart (one persistent node, so re-renders do not drop taps) ----------
+const shown = { short: true, long: true };
+const chartBox = el('div', 'card'), chartChips = el('div', 'chips'), chartBadge = el('div', ''), canvas = el('canvas'), chartNote = el('div', 'mut');
+canvas.setAttribute('role', 'img');
+const SIDE = { short: { name: 'SHORT', p: 'S', sl: '--ssl', tp: '--stp', band: '--ssl' }, long: { name: 'LONG', p: 'L', sl: '--lsl', tp: '--ltp', band: '--ltp' } };
+const STATUS = { waiting: 'WAITING', in_zone: 'IN ZONE', beyond_sl: 'BEYOND SL', unavailable: 'UNAVAILABLE' };
+const statusOf = (x, key, price) => !x?.available || !(price > 0) ? 'unavailable' : (key === 'short' ? price >= x.sl : price <= x.sl) ? 'beyond_sl' : price >= x.entryLow && price <= x.entryHigh ? 'in_zone' : 'waiting';
+const sideButtons = Object.fromEntries(['short', 'long'].map(k => {
+  const b = el('button', '');
+  b.onclick = () => { shown[k] = !shown[k]; renderPlan(); };
+  return [k, b];
+}));
+chartChips.append(sideButtons.short, sideButtons.long);
+const keyItem = (color, text, dash) => {
+  const mark = el('span', 'key');
+  mark.style.borderTopColor = `var(${color})`;
+  if (dash) mark.style.borderTopStyle = dash;
+  return el('span', '', mark, text);
+};
+chartBox.append(chartChips, chartBadge, canvas, el('div', 'mut legend',
+  keyItem('--ssl', 'short entry band, SL', 'dashed'), keyItem('--stp', 'short TP', 'dashed'),
+  keyItem('--ltp', 'long entry band, TP', 'dashed'), keyItem('--lsl', 'long SL', 'dashed'),
+  keyItem('--mut', '200d / 200w average', 'dotted'), keyItem('--fg', 'daily closes, current price')), chartNote);
+
+function updateChart(p, s) {
+  const restricted = D.series?.btc_close?.derivedOnly;
+  const closes = restricted ? [] : (D.history?.btc_close || []).slice(-60).map(r => r.v).filter(v => v > 0);
+  const states = Object.fromEntries(['short', 'long'].map(k => [k, statusOf(p[k], k, s.price)]));
+  for (const k of ['short', 'long']) {
+    const b = sideButtons[k];
+    b.textContent = `${SIDE[k].name}: ${STATUS[states[k]]}` + (p.direction === 'none' ? ' · conditional (no directional bias)' : p.direction === k ? ' · active' : '');
+    b.setAttribute('aria-pressed', shown[k]);
+    b.className = p.direction === k ? 'active' : '';
+  }
+  const flags = ['short', 'long'].flatMap(k => states[k] === 'in_zone' ? [`${SIDE[k].name} TRIGGERED (in entry zone)`]
+    : states[k] === 'beyond_sl' ? [`${SIDE[k].name} INVALIDATED (beyond SL — check 1h close)`] : []);
+  const oldSnapshot = !(Date.now() - Date.parse(D.generated_at) <= 36e5);
+  chartBadge.replaceChildren(
+    el('div', 'big ' + (flags.length ? 'aging' : ''), flags.join(' · ') || (p.unread ? 'UNAVAILABLE' : 'WAITING')),
+    el('div', 'mut', 'Price position only, theoretical. The state chip above includes session and blocks.' + (oldSnapshot ? ' Levels are from a snapshot over 1 hour old.' : '')));
+  const drawable = closes.length > 1;
+  canvas.hidden = !drawable;
+  chartNote.textContent = restricted ? 'Chart unavailable: daily closes from this source are licence-restricted.' : drawable ? '' : 'Chart unavailable: no daily close history.';
+  if (drawable) drawChart(p, s.price, closes, flags);
+}
+
+function drawChart(p, price, closes, flags) {
   const data = price > 0 ? [...closes, price] : closes;
   const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio || 1;
-  if (!w || data.length < 2) return;
+  if (!w) return;
   canvas.width = w * dpr; canvas.height = h * dpr;
   const g = canvas.getContext('2d'), css = getComputedStyle(document.documentElement);
   const color = k => css.getPropertyValue(k).trim();
   g.scale(dpr, dpr);
-  const sides = p.direction === 'none' ? ['short', 'long'] : [p.direction];
-  const bands = sides.filter(k => p[k]?.available);
-  const lines = [];
-  if (p.direction !== 'none' && bands.length) {
-    const x = p[p.direction];
-    lines.push(['SL', x.sl, '--bad'], ['TP1', x.tp1, '--ok'], ['TP2', x.tp2, '--ok'], ['TP3', x.tp3, '--ok']);
-  }
-  const values = [...data, ...lines.map(l => l[1]), ...bands.flatMap(k => [p[k].entryLow, p[k].entryHigh])];
+  const sides = ['short', 'long'].filter(k => shown[k] && p[k]?.available);
+  const lines = sides.flatMap(k => {
+    const x = p[k], c = SIDE[k], faded = p.direction !== 'none' && p.direction !== k;
+    return [[`${c.p}-SL`, x.sl, c.sl, [8, 4], 2.5, faded], ...[1, 2, 3].map(i => [`${c.p}-TP${i}`, x['tp' + i], c.tp, [4, 4], 1, faded])];
+  });
+  const values = [...data, ...lines.map(l => l[1]), ...sides.flatMap(k => [p[k].entryLow, p[k].entryHigh])];
   let lo = Math.min(...values), hi = Math.max(...values);
   const pad = (hi - lo) * .06 || 1; lo -= pad; hi += pad;
   // Averages far outside the range are listed, not drawn, so they do not flatten the chart.
   const off = [];
   for (const [name, v] of [['200d', p.sma?.d200], ['200w', p.sma?.w200]]) {
     if (!(v > 0)) continue;
-    if (v > lo && v < hi) lines.push([name, v, '--mut']); else off.push(`${name} ${usd(v)}`);
+    if (v > lo && v < hi) lines.push([name, v, '--mut', [2, 4], 1, false]); else off.push(`${name} ${usd(v)}`);
   }
-  const right = 84, plot = w - right, Y = v => h - (v - lo) / (hi - lo) * h, X = i => i * plot / (data.length - 1);
+  const right = 92, plot = w - right, Y = v => h - (v - lo) / (hi - lo) * h, X = i => i * plot / (data.length - 1);
   const labels = [];
-  for (const k of bands) {
-    g.fillStyle = color('--mid'); g.globalAlpha = .22;
-    g.fillRect(0, Y(p[k].entryHigh), plot, Math.max(2, Y(p[k].entryLow) - Y(p[k].entryHigh)));
+  for (const k of sides) {
+    const x = p[k];
+    g.fillStyle = color(SIDE[k].band); g.globalAlpha = p.direction !== 'none' && p.direction !== k ? .09 : .2;
+    g.fillRect(0, Y(x.entryHigh), plot, Math.max(2, Y(x.entryLow) - Y(x.entryHigh)));
     g.globalAlpha = 1;
-    labels.push([`${k} ${usd((p[k].entryLow + p[k].entryHigh) / 2)}`, Y((p[k].entryLow + p[k].entryHigh) / 2), '--mid']);
+    const mid = (x.entryLow + x.entryHigh) / 2;
+    labels.push([`${SIDE[k].p}-ENTRY ${usd(mid)}`, Y(mid), SIDE[k].band]);
   }
-  for (const [name, v, c] of lines) {
-    g.strokeStyle = color(c); g.setLineDash(c === '--mut' ? [2, 4] : [6, 4]);
+  for (const [name, v, c, dash, width, faded] of lines) {
+    g.strokeStyle = color(c); g.setLineDash(dash); g.lineWidth = width; g.globalAlpha = faded ? .45 : 1;
     g.beginPath(); g.moveTo(0, Y(v)); g.lineTo(plot, Y(v)); g.stroke();
     labels.push([`${name} ${usd(v)}`, Y(v), c]);
   }
-  g.setLineDash([]); g.strokeStyle = color('--fg'); g.lineWidth = 1.5; g.beginPath();
+  g.globalAlpha = 1; g.setLineDash([]); g.strokeStyle = color('--fg'); g.lineWidth = 1.5; g.beginPath();
   data.forEach((v, i) => i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)));
   g.stroke();
-  g.fillStyle = color('--fg'); g.beginPath(); g.arc(X(data.length - 1) - 2, Y(data.at(-1)), 4, 0, 7); g.fill();
+  const cy = Y(data.at(-1));
+  g.fillStyle = color('--fg'); g.beginPath(); g.arc(plot - 4, cy, 6, 0, 7); g.fill();
   // Spread labels so they never overlap.
+  labels.push([`NOW ${usd(data.at(-1))}`, cy, '--fg']);
   labels.sort((a, b) => a[1] - b[1]);
   labels.forEach((l, i) => l[1] = Math.max(l[1], i ? labels[i - 1][1] + 12 : 6));
   for (let i = labels.length - 1; i >= 0; i--) labels[i][1] = Math.min(labels[i][1], i === labels.length - 1 ? h - 6 : labels[i + 1][1] - 12);
   g.font = '11px system-ui,sans-serif'; g.textBaseline = 'middle';
   for (const [text, y, c] of labels) { g.fillStyle = color(c); g.fillText(text, plot + 4, y); }
-  canvas.nextSibling.textContent = `Last ${closes.length} daily closes and the current price.` + (off.length ? ` Off chart: ${off.join(', ')}.` : '');
+  // Text badge beside the current price.
+  const badge = flags.length ? flags.map(f => f.replace(/ \(.*\)/, '')).join(' · ') : 'WAITING';
+  g.font = 'bold 12px system-ui,sans-serif';
+  const bw = g.measureText(badge).width + 12, bx = Math.max(0, plot - bw - 12), by = cy > 40 ? cy - 30 : cy + 12;
+  g.fillStyle = color('--card'); g.fillRect(bx, by, bw, 20);
+  g.strokeStyle = color(flags.length ? '--mid' : '--mut'); g.lineWidth = flags.length ? 2 : 1; g.strokeRect(bx, by, bw, 20);
+  g.fillStyle = color('--fg'); g.fillText(badge, bx + 6, by + 10);
+  canvas.setAttribute('aria-label', `Daily closes with plan levels. ${badge}. Price ${usd(data.at(-1))}.`);
+  chartNote.textContent = `Last ${closes.length} daily closes and the current price.` + (off.length ? ` Off chart: ${off.join(', ')}.` : '');
 }
 function renderPlan() {
   const p = D?.dayPlan, head = el('h2', '', 'Day-trade plan (theoretical)');
   if (!p?.short || !p.long) return $('plan').replaceChildren(head, el('div', 'card mut', 'No two-sided plan in this snapshot yet. It appears after the next fetch run.'));
   const s = liveState(p), n = D.theory_log?.rows;
-  const restricted = D.series?.btc_close?.derivedOnly, canvas = el('canvas');
-  canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', 'Daily closes with plan levels');
-  const chart = restricted || !(D.history?.btc_close?.length > 1)
-    ? el('div', 'card mut', restricted ? 'Chart unavailable: daily closes from this source are licence-restricted.' : 'Chart unavailable: no daily close history.')
-    : el('div', 'card', canvas, el('div', 'mut'));
   const distance = ['short', 'long'].map(k => {
     const d = s.distance[k], name = k === 'short' ? 'Short' : 'Long';
     return el('div', '', d ? `${name} entry ${usd(d.mid)} · ${Math.abs(d.pct).toFixed(1)}% ${d.pct >= 0 ? 'above' : 'below'} / ${d.atrX.toFixed(2)}× ATR away` : `${name} entry: unavailable`);
@@ -455,7 +508,7 @@ function renderPlan() {
     !p.unread && distance),
     el('div', 'sides', sideCard(p, 'short'), sideCard(p, 'long')),
     p.levels && el('div', 'mut', 'Levels: ' + p.levels.from + '.'),
-    chart,
+    chartBox,
     el('div', 'card',
       s.list.length > 0 && [el('h3', '', 'Checklist'), el('div', '', `${s.list.filter(c => c.ok !== null).length} of ${s.list.length} readable, ${s.yes} yes. Grade ${s.grade}.`),
         s.list.map(c => [row(c.label, tag(c.ok === null ? 'unknown' : c.ok ? 'yes' : 'no', c.ok === null ? 'aging' : c.ok ? 'ok' : 'unread')),
@@ -467,7 +520,7 @@ function renderPlan() {
       el('div', 'mut', 'Prep: mark levels. Manage: no new entries. Close everything by the flat time.'),
       el('div', 'mut', n == null ? 'Theory log starts at the next daily snapshot.' : `data/theory_forward_log.csv: ${n} rows`),
       el('div', 'mut', NOTE)));
-  if (canvas.isConnected) drawChart(canvas, p, s.price);
+  updateChart(p, s);
 }
 
 // ---------- trade journal (this phone only) ----------
@@ -523,6 +576,14 @@ $('jExport').onclick = () => {
 $('jClear').onclick = () => { if (confirm('Delete every saved trade on this phone?')) { write(JKEY, null); resetForm(); renderJournal(); } };
 
 // ---------- cards ----------
+// Collapsed sections keep their open state across re-renders.
+const opened = new Set();
+function fold(key, title, ...kids) {
+  const d = el('details', '', el('summary', '', title), ...kids);
+  d.open = opened.has(key);
+  d.ontoggle = () => d.open ? opened.add(key) : opened.delete(key);
+  return d;
+}
 function ageClass(asOf, days) {
   let t = Date.parse(asOf);
   if (!t) return 'unread';
@@ -597,10 +658,14 @@ function renderLayers() {
   nav('horizons', HZ.map(h => [h[0], h[1]]), hz, k => hz = k);
   const h = HZ.find(x => x[0] === hz), sigs = signalsFor(h), layers = D?.layers_by_horizon?.[h[3]] ?? D?.[h[2]]?.layers;
   const etf = sums('etf', 3), net = sums('net', 7), out = [];
-  let layer = '', cluster = '';
+  let layer = '', cluster = '', body = null;
   for (const c of CAT) {
-    if (c[0] !== layer) { layer = c[0]; cluster = ''; out.push(el('h2', '', 'Layer ' + layer), el('div', 'mut', layers?.[layer]?.summary || 'Layer result: unread')); }
-    if (c[1] !== cluster) { cluster = c[1]; out.push(el('h3', '', cluster)); }
+    if (c[0] !== layer) {
+      layer = c[0]; cluster = '';
+      body = fold('layer' + layer, `Layer ${layer}: ${CAT.filter(x => x[0] === layer).length} cards`);
+      out.push(el('h2', '', 'Layer ' + layer), el('div', 'mut', layers?.[layer]?.summary || 'Layer result: unread'), body);
+    }
+    if (c[1] !== cluster) { cluster = c[1]; body.append(el('h3', '', cluster)); }
     const sig = pick(sigs, names(c)) || {}, ser = D?.series?.[SERIES[c[2]]] || {};
     const urls = (ser.human_url || []).map(u => L(u.name, u.url));
     const x = { ...ser, ...sig };
@@ -621,7 +686,7 @@ function renderLayers() {
     if (ser.status === 'unread') Object.assign(x, { status: 'unread', reason: ser.reason || 'source returned no data', source: ser.source || 'none (no data received)', value: null, score: null, display: null, context_only: false, usable: false });
     const pasted = c[2] === 'etf_flows' ? etf : c[2] === 'netflow' ? net : null;
     if (pasted) Object.assign(x, { value: c[2] === 'etf_flows' ? pasted.n[5] : pasted.n[1], as_of: pasted.asOf, source: 'pasted', status: 'ok', reason: null, usable: null });
-    out.push(card(x, c[5], hz + ':' + c[2]));
+    body.append(card(x, c[5], hz + ':' + c[2]));
   }
   $('layers').replaceChildren(...out);
 }
@@ -643,13 +708,13 @@ function renderScreen() {
   if (s.market_closed) out.push(el('div', 'card', tag('market closed', 'aging'), ' New York date ' + s.market_date));
   if (tab === 'crypto') {
     out.push(el('h3', '', 'Top 10'), el('div', 'mut', s.attribution || ''), el('div', '', (s.links || []).map(link)));
-    if (s.top10?.length) out.push(
-      table(['Coin', 'Market cap USD', '24h volume USD', 'Vol/cap', '24h %', '7d %'], s.top10.map(c => [c.symbol || c.name, c.market_cap ?? c.display, c.volume_24h ?? c.display, c.vol_mcap ?? '—', pc(c.change_24h), pc(c.change_7d)])),
+    if (s.top10?.length) out.push(fold('top10', 'Top 10 table',
+      table(['Coin', 'Market cap USD', '24h volume USD', 'Vol/cap', '24h %', '7d %'], s.top10.map(c => [c.symbol || c.name, c.market_cap ?? c.display, c.volume_24h ?? c.display, c.vol_mcap ?? '—', pc(c.change_24h), pc(c.change_7d)]))),
       el('div', 'mut', `Source: ${s.top10[0].source || 'CoinGecko'}. As of ${s.top10[0].as_of || 'unknown'}.`));
     else out.push(el('div', 'card unread', 'Top 10 unread.'));
     (s.global || []).forEach(x => item(x));
     out.push(el('h3', '', 'Funding per venue (% per 8h)'));
-    if (s.venues?.length) out.push(table(['Venue', 'Rate', 'Annualised %', 'Predicted', 'OI USD', 'Status', 'As of'], s.venues.map(v => [v.venue, v.display || v.rate, v.display || pc(v.annualised), v.display || v.predicted, v.display || v.oi_usd, v.status, v.as_of])));
+    if (s.venues?.length) out.push(fold('venues', 'Venue table', table(['Venue', 'Rate', 'Annualised %', 'Predicted', 'OI USD', 'Status', 'As of'], s.venues.map(v => [v.venue, v.display || v.rate, v.display || pc(v.annualised), v.display || v.predicted, v.display || v.oi_usd, v.status, v.as_of]))));
     else out.push(el('div', 'card unread', 'Venue funding unread.'));
     // Funding and basis share manual ids with their voting inputs.
     item(s.funding, 'funding');
@@ -663,7 +728,7 @@ function renderScreen() {
       const value = x.id === 'netflow' ? net?.n[1] : etf?.n[n];
       item(value != null ? { ...x, value, status: 'ok', reason: null, as_of: source.asOf, source: 'pasted' } : x);
     });
-    out.push(el('h3', '', 'Price and open interest'), table(['Window', 'Price %', 'OI %', 'Reading', 'Price as of', 'OI as of'], (s.price_oi || []).map(r => [r.window, pc(r.price_change), pc(r.oi_change), r.reading, r.price_as_of, r.oi_as_of])));
+    out.push(el('h3', '', 'Price and open interest'), fold('priceoi', 'Price and open interest table', table(['Window', 'Price %', 'OI %', 'Reading', 'Price as of', 'OI as of'], (s.price_oi || []).map(r => [r.window, pc(r.price_change), pc(r.oi_change), r.reading, r.price_as_of, r.oi_as_of]))));
   } else {
     if (s.curve) out.push(el('div', 'card',
       row('Curve', fmt(s.curve.tag)),
@@ -729,15 +794,21 @@ function renderEvidence() {
 }
 
 function renderQuality() {
-  const q = D?.quality || {};
-  const list = Array.isArray(q) ? q : Object.entries(q).map(([k, v]) => ({ source: k, ...(v && typeof v === 'object' ? v : { notes: v }) }));
-  $('quality').replaceChildren(...(list.length ? list.filter(Boolean).map(s => {
-    const age = (Date.now() - Date.parse(s.last_success)) / 36e5;
-    return el('div', 'card', el('b', '', s.source || s.name || 'source'), ' ', !(age <= 24) && tag('no success in 24h', 'stale'),
-      row('Last success', s.last_success || 'unread'), row('Age (hours)', Number.isFinite(age) ? fmt(age) : 'unread'),
-      row('Errors 24h', fmt(s.errors_24h ?? s.errors)), row('Fallback', typeof s.fallback === 'string' && s.fallback !== 'unread' ? s.fallback : 'none'),
+  const q = D?.quality || {}, week = D?.quality_7d || {};
+  const now = Array.isArray(q) ? Object.fromEntries(q.filter(Boolean).map(s => [s.source || s.name || 'source', s])) : q;
+  const names = [...new Set([...Object.keys(now), ...Object.keys(week)])];
+  $('quality').replaceChildren(...(names.length ? names.map(name => {
+    const s = now[name] && typeof now[name] === 'object' ? now[name] : {}, w = week[name];
+    const last = w?.last_success || s.last_success, age = (Date.now() - Date.parse(last)) / 36e5;
+    const status = w?.status;
+    return el('div', 'card', el('b', '', name), ' ',
+      status ? tag(status, status === 'healthy' ? 'ok' : status === 'degraded' ? 'aging' : 'unread') : !(age <= 24) && tag('no success in 24h', 'stale'),
+      row('Last success', last || 'unread'), row('Age (hours)', Number.isFinite(age) ? fmt(age) : 'unread'),
+      row('Errors 24h', fmt(s.errors_24h ?? s.errors ?? 'not called this run')),
+      row('Fallback', typeof s.fallback === 'string' && s.fallback !== 'unread' ? s.fallback : 'none'),
+      row('7-day: days with errors', w ? `${w.days_with_errors_7d}/7 (${w.days_present_7d} days logged)` : 'not logged yet'),
       s.used_for?.length && el('div', 'mut', 'Used this run for: ' + s.used_for.join(', ')),
-      el('div', 'mut', [].concat(s.notes || []).join('; ')), s.attribution && el('div', 'mut', s.attribution));
+      el('div', 'mut', [].concat(s.notes || w?.notes || []).join('; ')), s.attribution && el('div', 'mut', s.attribution));
   }) : [el('div', 'card unread', 'Quality data unread.')]));
 }
 
@@ -831,27 +902,45 @@ async function poll() {
   const draw = () => {
     const [val, logText, priceText] = files || [];
     const rows = csv(logText), price = new Map(csv(priceText).map(r => [r.date, Number(r.btc_close)]));
-    const pct = v => v == null ? '—' : share(v);
+    const pct = v => typeof v === 'number' ? share(v) : 'n/a';
+    const num = v => typeof v === 'number' ? signed(v) : 'n/a';
     const out = [el('h3', '', 'Theory validation'),
-      el('div', 'card', tag('In-sample, theoretical weights — not out-of-sample, not a proven edge', 'provisional'),
-        val?.horizons ? [
-          table(['Horizon', 'IC', '95% CI', 'Hit rate', 'Base rate', 'Effective n'], Object.entries(val.horizons).map(([k, h]) =>
-            [k, signed(h.ic), h.ciLow == null ? '—' : `${signed(h.ciLow)} to ${signed(h.ciHigh)}`, pct(h.hitRate), pct(h.baseRate), h.effN ?? '—'])),
-          el('div', 'mut', `Config hash: ${val.config_hash}`), el('div', 'mut', `Generated: ${val.generated_at}`)
-        ] : el('div', 'mut', files ? 'Not yet computed.' : 'Loading.'),
-        el('div', 'mut', 'This measures the theory weights on history; it does not make the live bias proven.'),
-        val && Object.assign(el('a', '', 'data/theory_validation.json'), { href: './data/theory_validation.json', target: '_blank', rel: 'noopener' })),
-      el('h3', '', 'Theory forward log')];
+      el('div', 'mut', 'In-sample, theoretical weights — not out-of-sample, not a proven edge. Does not change validated gates.')];
     if (!files) out.push(el('div', 'card mut', 'Loading.'));
-    else if (rows.length < 5) out.push(el('div', 'card mut', `theory log building — ${rows.length} rows so far`));
+    else if (!val?.horizons) out.push(el('div', 'card mut', 'not yet computed — run theory-backtest workflow'));
     else {
-      const count = l => rows.filter(r => r.theory_label.endsWith(l) || r.theory_label.endsWith(l.toLowerCase())).length;
+      const horizon = k => val.horizons[k];
+      out.push(el('div', 'card', TTAG(),
+        el('div', 'mut', `Generated: ${val.generated_at || 'unknown'}`), el('div', 'mut', `Config hash: ${val.config_hash || 'unknown'}`),
+        val.disclaimer && el('div', 'mut', val.disclaimer)),
+        ['1d', '7d', '14d', '28d'].map(k => {
+          const h = horizon(k);
+          if (!h || typeof h.ic !== 'number') return el('div', 'card', el('b', '', k), ' ', tag('n/a', 'mut'));
+          const few = !(h.effN >= 30);
+          return el('div', 'card', el('b', '', k), ' ', tag(few ? 'few independent samples' : 'enough samples to read', few ? 'aging' : 'mut'),
+            row('IC', num(h.ic)), row('95% CI', h.ciLow == null ? 'n/a' : `[${num(h.ciLow)}, ${num(h.ciHigh)}]`),
+            row('Hit rate / base rate', `${pct(h.hitRate)} / ${pct(h.baseRate)}`), row('Effective sample size', h.effN ?? 'n/a'),
+            h.subperiods && row('Subperiod signs', h.subperiods.map(v => typeof v !== 'number' ? 'n/a' : v > 0 ? '+' : v < 0 ? '−' : '0').join(' ')),
+            h.ciLow <= 0 && h.ciHigh >= 0 && el('div', 'mut', 'The interval includes zero: no measured relationship can be claimed.'));
+        }),
+        val.input_timeline?.length && fold('timeline', 'Input timeline', table(['Input', 'First', 'Last', 'Rows'], val.input_timeline.map(r => [r.id, r.first, r.last, r.rows]))),
+        fold('notes', 'Notes and warnings', el('div', 'card', [].concat(val.notes || [], val.warnings || []).map(n => el('div', 'mut', n)))),
+        Object.assign(el('a', '', 'data/theory_validation.json'), { href: './data/theory_validation.json', target: '_blank', rel: 'noopener' }));
+    }
+    const t = D?.theory;
+    if (t) out.push(el('h3', '', 'Theory weights'), fold('weights', 'Weights table',
+      table(['Signal', 'Weight'], [...t.contributions.map(c => [c.id, c.weight]), ...t.missing.map(m => [m.id, 'not read'])])));
+    out.push(el('h3', '', 'Theory forward log'));
+    if (!files) out.push(el('div', 'card mut', 'Loading.'));
+    else if (rows.length < 5) out.push(el('div', 'card mut', `theory log building (${rows.length} rows)`));
+    else {
+      const count = l => rows.filter(r => r.theory_label.toLowerCase().endsWith(l.toLowerCase())).length;
       out.push(el('div', 'card', row('Rows', rows.length), row('Dates', `${rows[0].date} to ${rows.at(-1).date}`),
         ['Bullish', 'Neutral', 'Bearish'].map(l => row(l, count(l)))),
-        table(['Horizon', 'Matured', 'Running IC', 'Hit rate', 'Base rate'], [1, 7, 14, 28].map(h => running(rows, price, h))),
-        el('div', 'mut', 'Overlapping returns on a short log: treat as noise until it has about 90 days.'));
+        fold('running', 'Running results', table(['Horizon', 'Matured', 'Running IC', 'Hit rate', 'Base rate'], [1, 7, 14, 28].map(h => running(rows, price, h))),
+          el('div', 'mut', 'Overlapping returns on a short log: treat as noise until it has about 90 days.')));
     }
-    box.replaceChildren(...out);
+    box.replaceChildren(...out.flat().filter(Boolean));
   };
   const base = renderScreen;
   renderScreen = () => {
