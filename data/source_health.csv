@@ -1,0 +1,17 @@
+date,source,last_success,age_hours,errors_24h,fallback_used,notes
+2026-12-29,alternative.me,2026-12-29T01:58:10.153Z,0,0,none,
+2026-12-29,Binance,2026-12-29T01:58:10.602Z,0,0,none,
+2026-12-29,Cboe,2026-12-29T01:58:10.316Z,0,0,none,
+2026-12-29,Coin Metrics Community,2026-12-29T01:58:14.034Z,0,0,none,
+2026-12-29,Coinalyze,2026-12-29T01:58:21.579Z,0,0,none,
+2026-12-29,Coinbase Exchange,2026-12-29T01:58:10.301Z,0,0,none,
+2026-12-29,CoinGecko,2026-12-29T01:58:10.829Z,0,0,none,
+2026-12-29,DefiLlama,2026-12-29T01:58:10.260Z,0,0,none,
+2026-12-29,Deribit,2026-12-29T01:59:10.774Z,0,0,none,
+2026-12-29,Frankfurter,2026-12-29T01:58:15.615Z,0,0,none,
+2026-12-29,FRED,2026-12-29T01:58:27.579Z,0,0,US Treasury,
+2026-12-29,Hyperliquid,2026-12-29T01:59:10.603Z,0,0,none,
+2026-12-29,Kraken,2026-12-29T01:59:10.365Z,0,0,none,
+2026-12-29,New York Fed,2026-12-29T01:58:13.816Z,0,0,none,
+2026-12-29,US Treasury,2026-12-29T01:58:19.289Z,0,0,none,
+2026-12-29,Yahoo Finance,,,1,none,Yahoo Finance: HTTP 429
