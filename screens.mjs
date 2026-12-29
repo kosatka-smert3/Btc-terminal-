@@ -147,7 +147,14 @@ function alerts(latest, now) {
   }
   for (const m of latest.theory?.missing || [])
     if (['dxy', 'netliq'].includes(m.id) && /stale|missing/i.test(m.reason)) add(`data_${m.id}`, `Data availability: ${m.id} is unread`, m.reason);
-  const level = items.some(i => /^zone|^funding$/.test(i.id)) ? 'danger' : items.length ? 'warn' : 'info';
+  for (const [source, h] of Object.entries(latest.quality_7d || {})) {
+    const errors = num(latest.quality?.[source]?.errors_24h);
+    const issue = (id, message, value, severity) => items.push({ id, source, message: `${source}: ${message}`, value, severity });
+    if (h.status === 'down') issue('source_down', 'no success in 24h (check fallback)', source, 'warn');
+    else if (h.degraded) issue('source_degraded', h.days_with_errors_7d >= 2 ? `errors on ${h.days_with_errors_7d}/7 days — degraded` : `fallback used on ${h.fallback_days_7d}/7 days — degraded`, h.days_with_errors_7d, 'warn');
+    else if (errors > 0) issue('source_errors', `${errors} errors in 24h`, errors, 'info');
+  }
+  const level = items.some(i => /^zone|^funding$/.test(i.id)) ? 'danger' : items.some(i => i.severity !== 'info') ? 'warn' : 'info';
   return { level, items, generated_at: new Date(now).toISOString() };
 }
 
@@ -553,8 +560,14 @@ function theory(latest, data, now) {
 const SESSIONS = { prep: '06:30–07:00', london: '07:00–10:00', newYork: '13:30–16:00', manage: '16:00–20:00', flatBy: '20:00' };
 const round = (x, n) => Math.round(x * 10 ** n) / 10 ** n;
 const money = x => fin(x) ? '$' + Math.round(x).toLocaleString('en-US') : '—';
-const noSide = reason => ({ entryLow: null, entryHigh: null, sl: null, invalidation: null, tp1: null, tp2: null, tp3: null, rr1: null, rr2: null, rr3: null, available: false, reasonIfUnavailable: reason });
-const unreadPlan = reason => ({ tag: TAG, direction: 'none', state: 'DO NOT ENTER', state_text: reason, grade: 'C', unread: true, reason, livePrice: null, atr14: null, atr_note: null, short: noSide(reason), long: noSide(reason), distance: null, checklist: [], blocks: [{ code: 'unread', reason }], sessions: SESSIONS });
+// Position of a price against one side. Price only: it is not the plan state.
+export function sideStatus(x, key, price) {
+  if (!x?.available || !fin(price)) return 'unavailable';
+  if (key === 'short' ? price >= x.sl : price <= x.sl) return 'beyond_sl';
+  return price >= x.entryLow && price <= x.entryHigh ? 'in_zone' : 'waiting';
+}
+const noSide = reason => ({ mid: null, zoneWidth: null, statusNow: 'unavailable', entryLow: null, entryHigh: null, sl: null, invalidation: null, tp1: null, tp2: null, tp3: null, rr1: null, rr2: null, rr3: null, available: false, reasonIfUnavailable: reason });
+const unreadPlan = reason => ({ tag: TAG, direction: 'none', state: 'DO NOT ENTER', state_text: reason, grade: 'C', unread: true, reason, livePrice: null, atr14: null, atr_note: null, short: noSide(reason), long: noSide(reason), distance: null, checklist: [], blocks: [{ code: 'unread', reason }], sessions: SESSIONS, sideStatus: { short: { status: 'unavailable' }, long: { status: 'unavailable' } } });
 
 // One side of the price map. s = -1 short, +1 long. Never throws.
 function sideMap(s, { price, atr, h24, l24, h7, l7 }) {
@@ -631,6 +644,13 @@ function dayPlan(latest, data, now) {
   };
   const distance = { short: dist(short), long: dist(long), livePrice: price, asOf: new Date(priceAt).toISOString() };
 
+  const statuses = {};
+  for (const [key, x] of [['short', short], ['long', long]]) {
+    x.mid = x.available ? (x.entryLow + x.entryHigh) / 2 : null;
+    x.zoneWidth = x.available ? x.entryHigh - x.entryLow : null;
+    x.statusNow = sideStatus(x, key, price);
+    statuses[key] = { status: x.statusNow, price, pct: distance[key]?.pct ?? null, atrX: distance[key]?.atrX ?? null };
+  }
   const active = dir < 0 ? short : dir > 0 ? long : null;
   const side = dir < 0 ? 'short' : 'long';
   const score = id => latest.theory.contributions.find(c => c.id === id)?.score;
@@ -678,7 +698,7 @@ function dayPlan(latest, data, now) {
   return {
     tag: TAG, direction: dir < 0 ? 'short' : dir > 0 ? 'long' : 'none', state, state_text: stateText, grade,
     livePrice: price, price, price_at: new Date(priceAt).toISOString(), atr14: atr, atr_note: atrNote,
-    short, long, distance, levels: { h24, l24, h7, l7, from },
+    short, long, distance, sideStatus: statuses, levels: { h24, l24, h7, l7, from },
     // Averages are withheld when the daily close source is licence-restricted.
     sma: S.btc_close?.derivedOnly ? { d200: null, w200: null } : { d200: ref(sma200), w200: ref(sma200w) },
     checklist, met: yes, readable, blocks,
@@ -705,6 +725,7 @@ function brief(latest, now) {
   for (const i of latest.alerts?.items || []) {
     if (i.id === 'fng') al.push(`F&G ${i.value}`);
     if (i.id === 'funding') al.push(`funding ${i.value}% per 8h`);
+    if (i.id === 'source_down') al.push(`${i.source} down`);
     if (i.id.startsWith('data_')) al.push(`${i.id.slice(5)} unread`);
     if (i.id === 'price_near_entry') al.push(`price near ${i.side} entry`);
   }
