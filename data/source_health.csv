@@ -23,7 +23,7 @@ date,source,last_success,age_hours,errors_24h,fallback_used,notes
 2026-12-30,Coinbase Exchange,2026-12-30T07:51:12.078Z,0,0,none,
 2026-12-30,CoinGecko,2026-12-30T07:51:12.560Z,0,0,none,
 2026-12-30,DefiLlama,2026-12-30T07:51:11.898Z,0,0,none,
-2026-12-30,Deribit,2026-12-30T07:52:12.743Z,0,0,none,
+2026-12-30,Deribit,2026-12-30T10:29:24.011Z,0,2,none,Deribit: HTTP 400
 2026-12-30,Frankfurter,2026-12-30T07:51:20.260Z,0,0,none,
 2026-12-30,FRED,2026-12-30T07:51:28.648Z,0,0,none,
 2026-12-30,Hyperliquid,2026-12-30T07:52:12.602Z,0,0,none,
