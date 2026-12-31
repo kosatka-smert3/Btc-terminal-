@@ -29,3 +29,17 @@ date,source,last_success,age_hours,errors_24h,fallback_used,notes
 2026-12-30,Hyperliquid,2026-12-30T21:13:13.194Z,0,0,none,
 2026-12-30,Kraken,2026-12-30T21:13:13.004Z,0,0,none,
 2026-12-30,Yahoo Finance,,,1,none,Yahoo Finance: HTTP 429
+2026-12-31,alternative.me,2026-12-31T00:52:00.150Z,0,0,none,
+2026-12-31,Binance,2026-12-31T00:52:00.509Z,0,0,none,
+2026-12-31,Cboe,2026-12-31T00:52:00.266Z,0,0,none,
+2026-12-31,Coin Metrics Community,2026-12-31T00:52:04.013Z,0,0,none,
+2026-12-31,Coinalyze,2026-12-31T00:52:12.397Z,0,0,none,
+2026-12-31,Coinbase Exchange,2026-12-31T00:52:00.338Z,0,0,none,
+2026-12-31,CoinGecko,2026-12-31T00:52:00.974Z,0,0,none,
+2026-12-31,DefiLlama,2026-12-31T00:52:00.174Z,0,0,none,
+2026-12-31,Deribit,2026-12-31T00:53:00.942Z,0,0,none,
+2026-12-31,Frankfurter,2026-12-31T00:52:08.942Z,0,0,none,
+2026-12-31,FRED,2026-12-31T00:52:19.167Z,0,0,none,
+2026-12-31,Hyperliquid,2026-12-31T00:53:00.800Z,0,0,none,
+2026-12-31,Kraken,2026-12-31T00:53:00.569Z,0,0,none,
+2026-12-31,Yahoo Finance,,,1,none,Yahoo Finance: HTTP 429
